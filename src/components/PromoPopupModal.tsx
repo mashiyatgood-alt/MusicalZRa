@@ -1,10 +1,8 @@
-import React, { useEffect, useRef } from 'react';
-import { ExternalLink, Play, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ExternalLink, Music2, Play, Sparkles, X } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
 import { useMusic } from '../context/MusicContext';
-import { CoverArt } from './CoverArt';
 import {
-  DEFAULT_STUDIO_COVER,
   getCampaignContentVersionKey,
   sanitizeSafeUrl,
 } from '../utils/studioLogic';
@@ -22,10 +20,28 @@ export const PromoPopupModal: React.FC = () => {
   const { user, tracks, playTrack, isDrivingMode, uiLang } = useMusic();
   const isBn = uiLang === 'bn';
   const trackedKeyRef = useRef<string | null>(null);
-  const canShowPopup = Boolean(pendingPopupCampaign) && !isDrivingMode && (Boolean(user) || isAdmin);
+  const [dwellReady, setDwellReady] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
   const contentKey = pendingPopupCampaign
     ? getCampaignContentVersionKey(pendingPopupCampaign)
     : '';
+  const hasEntryAccess = Boolean(user) || isAdmin;
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [pendingPopupCampaign?.coverUrl]);
+
+  useEffect(() => {
+    if (!hasEntryAccess) {
+      setDwellReady(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setDwellReady(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, [hasEntryAccess]);
+
+  const canShowPopup =
+    Boolean(pendingPopupCampaign) && !isDrivingMode && hasEntryAccess && dwellReady;
 
   useEffect(() => {
     if (!canShowPopup || !pendingPopupCampaign || !contentKey) return;
@@ -91,13 +107,26 @@ export const PromoPopupModal: React.FC = () => {
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md bg-[#121218] border border-white/[0.14] rounded-2xl overflow-hidden shadow-2xl"
       >
-        <div className="relative h-52 bg-[#0A0A0D]">
-          <CoverArt
-            src={pendingPopupCampaign.coverUrl || DEFAULT_STUDIO_COVER}
-            alt={pendingPopupCampaign.title}
-            className="w-full h-full object-cover"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#121218] via-transparent to-black/30" />
+        <div className="relative h-52 bg-gradient-to-br from-[#2B0F1A] via-[#171324] to-[#0D101B] overflow-hidden">
+          {pendingPopupCampaign.coverUrl && !imgFailed ? (
+            <img
+              src={pendingPopupCampaign.coverUrl}
+              alt={pendingPopupCampaign.title}
+              referrerPolicy="no-referrer"
+              onError={() => setImgFailed(true)}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-2 px-6 text-center bg-[radial-gradient(circle_at_30%_25%,rgba(255,51,88,0.28),transparent_58%),radial-gradient(circle_at_80%_75%,rgba(129,140,248,0.22),transparent_55%)]">
+              <div className="w-12 h-12 rounded-2xl bg-white/[0.08] border border-white/[0.14] flex items-center justify-center text-[#FF6B84] shadow-lg">
+                <Music2 className="w-6 h-6" />
+              </div>
+              <span className="text-[11px] font-medium text-white/75">
+                {pendingPopupCampaign.sponsorName || 'Featured Update'}
+              </span>
+            </div>
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#121218] via-transparent to-black/30 pointer-events-none" />
           <button
             type="button"
             onClick={closePopup}

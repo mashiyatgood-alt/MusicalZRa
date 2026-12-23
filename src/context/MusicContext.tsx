@@ -28,6 +28,8 @@ import {
   createReverbImpulseSamples,
   createLocalAudioTrack,
   applyLiveSignalCountsToTracks,
+  deduplicateTracks,
+  updateListeningEventDuration,
   type HypeActivityEvent,
   type HypeLeaderboardRowMeta,
 } from '../utils/musicLogic';
@@ -1181,6 +1183,9 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const cur = audio.currentTime || 0;
         const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
         setCurrentTime(cur);
+        if (!audio.paused) {
+          flushActiveListenSeconds(cur);
+        }
 
         if (isCrossfadeRef.current && !isRepeatRef.current && dur > 15 && !crossfadeFadeInTimerRef.current) {
           const remaining = dur - cur;
@@ -1353,6 +1358,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           const d = ytPlayerRef.current.getDuration?.() || 0;
           setCurrentTime(t);
           if (d > 0) setDuration(d);
+          flushActiveListenSeconds(t);
         } catch {}
       }
     }, 300);
@@ -1425,6 +1431,25 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   listeningHistoryRef.current = listeningHistory;
   const followedArtistsRef = useRef<string[]>(followedArtistIds);
   followedArtistsRef.current = followedArtistIds;
+  const activeListenEventRef = useRef<{ id: string; maxDuration: number; lastFlushAtMs: number; lastSec: number } | null>(null);
+
+  const flushActiveListenSeconds = (elapsedSeconds: number, force = false) => {
+    const active = activeListenEventRef.current;
+    if (!active) return;
+    const safeSec = Math.max(0, Math.floor(Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0));
+    if (safeSec <= active.lastSec) return;
+    const now = Date.now();
+    if (!force && now - active.lastFlushAtMs < 4000) return;
+    active.lastFlushAtMs = now;
+    active.lastSec = safeSec;
+    setListeningHistory((prev) => {
+      const next = updateListeningEventDuration(prev, active.id, safeSec, active.maxDuration);
+      if (next !== prev) {
+        listeningHistoryRef.current = next;
+      }
+      return next;
+    });
+  };
 
   const mergeUserLikedState = (incoming: Track[]): Track[] => {
     const likedMap = new Map<string, Track>();
@@ -2672,14 +2697,30 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setTimeout(() => prefetchUpcomingTrack(upcoming), 1200);
     }
 
+    if (activeListenEventRef.current) {
+      const curPlayed =
+        engineModeRef.current === 'html5'
+          ? audioRef.current?.currentTime || 0
+          : ytPlayerRef.current?.getCurrentTime?.() || 0;
+      flushActiveListenSeconds(curPlayed, true);
+    }
+
+    const newListenId = `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    activeListenEventRef.current = {
+      id: newListenId,
+      maxDuration: track.durationSeconds && track.durationSeconds > 0 ? track.durationSeconds : 0,
+      lastFlushAtMs: 0,
+      lastSec: 0,
+    };
+
     const playEvent: ListeningEvent = {
-      id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: newListenId,
       trackId: track.id,
       title: track.title,
       artist: track.artist,
       genre: track.genre || 'Global Streaming',
       coverUrl: track.coverUrl,
-      durationSeconds: track.durationSeconds && track.durationSeconds > 0 ? track.durationSeconds : 195,
+      durationSeconds: 0,
       playedAt: Date.now(),
     };
     setListeningHistory((prev) => {
@@ -3625,7 +3666,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (!res.ok) {
         throw new Error(data.error || 'Failed to search global catalog');
       }
-      setGlobalSearchResults(Array.isArray(data.tracks) ? data.tracks : []);
+      setGlobalSearchResults(Array.isArray(data.tracks) ? deduplicateTracks(data.tracks) : []);
       setSearchCorrectedQuery(typeof data.correctedQuery === 'string' ? data.correctedQuery : null);
     } catch (err: any) {
       setSearchError(err.message || 'Search failed');

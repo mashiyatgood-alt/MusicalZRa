@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { createPortal } from 'react-dom';
 import { STUDIO_EASE } from './MotionPrimitives';
 import { useMusic } from '../context/MusicContext';
-import { computeListeningReport } from '../utils/musicLogic';
+import { computeListeningReport, formatListeningDurationShort } from '../utils/musicLogic';
 import { ReportPeriod } from '../types';
 import {
   BarChart3,
@@ -66,13 +66,7 @@ export const WeeklyReportCard: React.FC<WeeklyReportCardProps> = ({ compact = fa
     };
   }, [chartPreviewUrl]);
 
-  const formatListeningTime = (secs: number): string => {
-    if (!secs || secs <= 0) return '0m';
-    const hrs = Math.floor(secs / 3600);
-    const mins = Math.floor((secs % 3600) / 60);
-    if (hrs > 0) return `${hrs}h ${mins}m`;
-    return `${Math.max(1, mins)}m`;
-  };
+  const formatListeningTime = (secs: number): string => formatListeningDurationShort(secs);
 
   const maxBucketPlays = Math.max(1, ...report.dailyBuckets.map((b) => b.plays));
 
@@ -464,8 +458,8 @@ export const WeeklyReportCard: React.FC<WeeklyReportCardProps> = ({ compact = fa
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-[#0A0A0D] border border-white/[0.08] rounded-xl">
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1 p-1 bg-[#0A0A0D] border border-white/[0.08] rounded-xl shrink-0">
             {(
               [
                 { id: 'week', label: 'Week' },
@@ -477,7 +471,7 @@ export const WeeklyReportCard: React.FC<WeeklyReportCardProps> = ({ compact = fa
                 key={opt.id}
                 type="button"
                 onClick={() => setPeriod(opt.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   period === opt.id ? 'bg-white text-black' : 'text-[#9E9EA9] hover:text-white'
                 }`}
               >
@@ -489,19 +483,19 @@ export const WeeklyReportCard: React.FC<WeeklyReportCardProps> = ({ compact = fa
           <button
             type="button"
             onClick={handleOpenChartShareModal}
-            className="px-3.5 py-2 rounded-xl bg-[#FF3358]/15 hover:bg-[#FF3358]/25 border border-[#FF3358]/40 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="px-3 py-2 rounded-xl bg-[#FF3358]/15 hover:bg-[#FF3358]/25 border border-[#FF3358]/40 text-xs font-semibold text-white whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
           >
             <Share2 className="w-3.5 h-3.5 text-[#FF3358]" />
-            <span>{isBn ? 'চার্ট ইমেজ শেয়ার' : 'Share Chart Image'}</span>
+            <span>{isBn ? 'চার্ট ইমেজ' : 'Share Chart'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setReceiptModalOpen(true)}
-            className="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-semibold text-white whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
           >
             <Receipt className="w-3.5 h-3.5 text-[#FF3358]" />
-            <span>{isBn ? 'রিসিপ্ট পোস্টার' : 'Music Receipt'}</span>
+            <span>{isBn ? 'রিসিপ্ট' : 'Receipt'}</span>
           </button>
         </div>
       </div>

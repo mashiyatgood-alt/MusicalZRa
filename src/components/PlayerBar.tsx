@@ -25,7 +25,7 @@ import {
   Moon,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
-import { formatDuration } from '../utils/musicLogic';
+import { formatCompactCount, formatDuration } from '../utils/musicLogic';
 import { SleepTimerModal } from './SleepTimerModal';
 import { EqualizerBars, SPRING_SNAPPY, STUDIO_EASE } from './MotionPrimitives';
 
@@ -197,7 +197,7 @@ export const PlayerBar: React.FC = () => {
             className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-[#F5F4F0] tabular-nums transition-colors cursor-pointer"
           >
             <Flame className="w-3.5 h-3.5 text-[#FF3358]" />
-            <span data-no-translate="true" translate="no">{currentTrack.hypeCount}</span>
+            <span data-no-translate="true" translate="no">{formatCompactCount(currentTrack.hypeCount)}</span>
           </motion.button>
         </div>
       </div>

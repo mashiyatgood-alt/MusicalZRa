@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { useMusic } from '../context/MusicContext';
-import { Check, Upload, ShieldCheck, Sliders, Download, FolderUp, Wifi, Cloud, RefreshCw, Loader2 } from 'lucide-react';
+import { Check, Upload, ShieldCheck, Sliders, Download, FolderUp, Wifi, Cloud, RefreshCw, Loader2, HelpCircle } from 'lucide-react';
 import { PRESET_AVATARS } from '../data/mockMusic';
 import { CoverArt } from '../components/CoverArt';
 import { TasteEditorModal } from '../components/TasteEditorModal';
@@ -24,6 +24,8 @@ export const Profile: React.FC = () => {
     cloudSyncError,
     signInWithGoogle,
     syncToCloud,
+    setActiveTab,
+    setIsGuideOpen,
   } = useMusic();
   const isBn = uiLang === 'bn';
   const [displayName, setDisplayName] = useState(user?.displayName || '');
@@ -109,6 +111,44 @@ export const Profile: React.FC = () => {
         >
           <Sliders className="w-3.5 h-3.5 text-[#FF3358]" />
           <span>Edit Categories &amp; Creators</span>
+        </button>
+      </section>
+
+      {/* Quick Access: Creator Upload Studio & Guide (especially handy on mobile 5-tab nav) */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('studio')}
+          className="bg-[#121217] hover:bg-[#171720] border border-white/[0.08] rounded-2xl p-4 flex items-center gap-3.5 text-left transition-colors cursor-pointer"
+        >
+          <div className="w-10 h-10 rounded-xl bg-[#FF3358]/15 border border-[#FF3358]/30 flex items-center justify-center text-[#FF3358] shrink-0">
+            <Upload className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="font-display text-sm font-bold text-white truncate">
+              {isBn ? 'ক্রিয়েটর স্টুডিও (গান আপলোড)' : 'Creator Studio & Uploads'}
+            </div>
+            <div className="text-xs text-[#9E9EA9] truncate">
+              {isBn ? 'অডিও বা ভিডিও রিলিজ জমা দিন' : 'Submit audio or video releases'}
+            </div>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsGuideOpen(true)}
+          className="bg-[#121217] hover:bg-[#171720] border border-white/[0.08] rounded-2xl p-4 flex items-center gap-3.5 text-left transition-colors cursor-pointer"
+        >
+          <div className="w-10 h-10 rounded-xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-[#FF6B84] shrink-0">
+            <HelpCircle className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="font-display text-sm font-bold text-white truncate">
+              {isBn ? 'সহজ ব্যবহার গাইড' : '1-Minute App Guide'}
+            </div>
+            <div className="text-xs text-[#9E9EA9] truncate">
+              {isBn ? 'সব ফিচার দ্রুত বুঝে নিন' : 'Learn tips, shortcuts & features'}
+            </div>
+          </div>
         </button>
       </section>
 

@@ -18,6 +18,9 @@ import {
   filterCreatorsDirectory,
   buildRecommendationQueries,
   rankTracksForUser,
+  filterDistinctTracks,
+  updateListeningEventDuration,
+  formatListeningDurationShort,
 } from './musicLogic';
 import { Track } from '../types';
 
@@ -794,3 +797,58 @@ test('computeRankDeltas, applyLiveSignalCountsToTracks, isExpiredSignedPreviewUr
   assert.equal(isExpiredSignedPreviewUrl('https://cdn.example.com/song.mp3', nowMs), false);
 });
 
+test('deduplicateTracks merges soundtrack variants and reordered artist lists', () => {
+  const duped: Track[] = [
+    {
+      ...sampleTracks[1],
+      id: 'k1',
+      title: 'Tu Mil Jaaye (From "KING")',
+      artist: 'Sachin-Jigar, Ed Sheeran, Arijit Singh',
+    },
+    {
+      ...sampleTracks[1],
+      id: 'k2',
+      title: 'Tu Mil Jaaye',
+      artist: 'Sachin-Jigar, Arijit Singh, Ed Sheeran',
+    },
+  ];
+  const merged = deduplicateTracks(duped);
+  assert.equal(merged.length, 1);
+});
+
+test('filterDistinctTracks hides overlapping tracks when distinct candidates exist', () => {
+  const distinct = filterDistinctTracks([sampleTracks[0]], [sampleTracks[1], sampleTracks[2]]);
+  assert.equal(distinct.length, 1);
+  assert.equal(distinct[0].id, '3');
+
+  const fallback = filterDistinctTracks([sampleTracks[0]], [sampleTracks[0]]);
+  assert.equal(fallback.length, 1);
+});
+
+test('updateListeningEventDuration tracks actual elapsed seconds monotonically and caps to duration', () => {
+  const events = [
+    {
+      id: 'ev-1',
+      trackId: 't1',
+      title: 'Test',
+      artist: 'Artist',
+      genre: 'Pop',
+      coverUrl: '',
+      durationSeconds: 0,
+      playedAt: Date.now(),
+    },
+  ];
+  const after20 = updateListeningEventDuration(events, 'ev-1', 20.7, 180);
+  assert.equal(after20[0].durationSeconds, 20);
+  const afterLower = updateListeningEventDuration(after20, 'ev-1', 10, 180);
+  assert.equal(afterLower[0].durationSeconds, 20);
+  const afterOver = updateListeningEventDuration(after20, 'ev-1', 999, 180);
+  assert.equal(afterOver[0].durationSeconds, 180);
+});
+
+test('formatListeningDurationShort reports real seconds under one minute', () => {
+  assert.equal(formatListeningDurationShort(0), '0m');
+  assert.equal(formatListeningDurationShort(20), '20s');
+  assert.equal(formatListeningDurationShort(125), '2m');
+  assert.equal(formatListeningDurationShort(3720), '1h 2m');
+});

@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import { useMusic } from '../context/MusicContext';
-import { Home, Search, Compass, Library, User, Upload } from 'lucide-react';
+import { Home, Search, Compass, Library, User } from 'lucide-react';
 import { SPRING_SNAPPY } from './MotionPrimitives';
 
 export const MobileNav: React.FC = () => {
@@ -12,7 +12,6 @@ export const MobileNav: React.FC = () => {
     { id: 'home', label: isBn ? 'হোম' : 'Home', icon: Home },
     { id: 'search', label: isBn ? 'খুঁজুন' : 'Search', icon: Search },
     { id: 'explore', label: isBn ? 'চার্ট' : 'Charts', icon: Compass },
-    { id: 'studio', label: isBn ? 'স্টুডিও' : 'Studio', icon: Upload },
     { id: 'library', label: isBn ? 'লাইব্রেরি' : 'Library', icon: Library },
     { id: 'profile', label: isBn ? 'প্রোফাইল' : 'Profile', icon: User },
   ];
@@ -20,7 +19,7 @@ export const MobileNav: React.FC = () => {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 zn-glass border-t border-white/[0.08] grid grid-cols-6 items-center h-14 px-0.5"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-40 zn-glass border-t border-white/[0.08] grid grid-cols-5 items-center h-14 px-1"
     >
       {items.map((item) => {
         const Icon = item.icon;

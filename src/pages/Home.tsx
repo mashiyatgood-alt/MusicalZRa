@@ -35,6 +35,7 @@ import {
   computeListeningReport,
   computeObsessedArtistProfile,
   computeTodayListeningStats,
+  filterDistinctTracks,
   formatCompactCount,
   formatDuration,
   getCircadianState,
@@ -206,6 +207,14 @@ export const Home: React.FC<{ onOpenAIModal: () => void }> = ({ onOpenAIModal })
     );
   }, [obsessedOfficialTracks, personalizedQueue, tracks, obsessedArtist?.artistName]);
 
+  const heroMatchesObsessed = useMemo(() => {
+    if (!obsessedArtist?.artistName) return false;
+    if (heroPortraitUrl || cachedObsessedPortrait) return true;
+    if (!heroTrack?.artist) return false;
+    const target = obsessedArtist.artistName.toLowerCase();
+    return heroTrack.artist.toLowerCase().includes(target) || heroTrack.title.toLowerCase().includes(target);
+  }, [obsessedArtist?.artistName, heroPortraitUrl, cachedObsessedPortrait, heroTrack]);
+
   const heroArt = heroPortraitUrl || cachedObsessedPortrait || heroTrack?.coverUrl || HERO_BANNER_IMAGE;
   const heroQueue = useMemo(() => {
     if (obsessedOfficialTracks.length > 0 && heroTrack) {
@@ -216,13 +225,14 @@ export const Home: React.FC<{ onOpenAIModal: () => void }> = ({ onOpenAIModal })
 
   const spotlightList = useMemo(() => {
     const source = chartTracks.length > 0 ? chartTracks : tracks;
-    return rankTracksForUserAdaptive(source, {
+    const ranked = rankTracksForUserAdaptive(source, {
       favoriteGenres: genres,
       favoriteCreators: creators,
       listeningHistory,
       likedTracks: likedTracksList,
-    }).slice(0, 6);
-  }, [chartTracks, tracks, genres, creators, listeningHistory, likedTracksList]);
+    });
+    return filterDistinctTracks(filteredPersonalTracks, ranked).slice(0, 6);
+  }, [chartTracks, tracks, genres, creators, listeningHistory, likedTracksList, filteredPersonalTracks]);
 
   const filterChips = useMemo(() => {
     const items = [...creators.slice(0, 3), ...genres.slice(0, 3)];
@@ -247,39 +257,39 @@ export const Home: React.FC<{ onOpenAIModal: () => void }> = ({ onOpenAIModal })
     <div className="max-w-6xl mx-auto space-y-12 sm:space-y-14 pb-36">
       <TasteEditorModal isOpen={isTasteModalOpen} onClose={() => setIsTasteModalOpen(false)} />
 
-      {/* First-Time Listener Quick Start Bar */}
+      {/* First-Time Listener Quick Start Bar (compact on mobile so hero stays above the fold) */}
       {!hideStarterCard && recentlyPlayed.length === 0 && !currentTrack && heroTrack && (
         <motion.div
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: STUDIO_EASE }}
-          className="zn-card-sheen bg-gradient-to-r from-[#1A1218] via-[#13131B] to-[#12121A] border border-[#FF3358]/28 rounded-2xl p-4 sm:px-6 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_12px_40px_rgba(0,0,0,0.35)]"
+          className="zn-card-sheen bg-gradient-to-r from-[#1A1218] via-[#13131B] to-[#12121A] border border-[#FF3358]/28 rounded-2xl px-3.5 py-2.5 sm:px-6 sm:py-3.5 flex items-center justify-between gap-2.5 sm:gap-4 shadow-[0_12px_40px_rgba(0,0,0,0.35)]"
         >
           <div className="space-y-0.5 min-w-0">
-            <div className="text-xs font-semibold text-[#FF6B84]">
-              {isBn ? 'প্রথমবার এসেছেন? একদম সহজ!' : 'New here? Start listening in one tap'}
+            <div className="text-[11px] sm:text-xs font-semibold text-[#FF6B84]">
+              {isBn ? 'নতুন এসেছেন? এক চাপে শুনুন' : 'New here? One-tap start'}
             </div>
-            <h2 className="font-display font-bold text-base sm:text-lg text-white">
+            <h2 className="hidden sm:block font-display font-bold text-base sm:text-lg text-white">
               {isBn
                 ? 'কোনো সেটিং ছাড়াই নিচের বাটনে চাপ দিয়ে গান চালু করুন — অথবা ১ মিনিটের গাইড দেখুন।'
                 : 'Tap Play to start an instant music mix, or open the 1-minute visual guide.'}
             </h2>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <motion.button
               type="button"
               whileHover={{ scale: 1.03 }}
               whileTap={{ scale: 0.96 }}
               onClick={() => playTrack(heroTrack, heroQueue)}
-              className="bg-[#FF3358] hover:bg-[#E6294B] text-white font-semibold px-4 py-2.5 rounded-full text-xs flex items-center gap-2 cursor-pointer shadow-[0_6px_22px_rgba(255,51,88,0.34)]"
+              className="bg-[#FF3358] hover:bg-[#E6294B] text-white font-semibold px-3 sm:px-4 py-2 rounded-full text-xs flex items-center gap-1.5 cursor-pointer shadow-[0_6px_22px_rgba(255,51,88,0.34)] whitespace-nowrap"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
-              <span>{isBn ? 'এখনই গান চালান' : 'Play Best Mix Now'}</span>
+              <span>{isBn ? 'শুনুন' : 'Play Mix'}</span>
             </motion.button>
             <button
               type="button"
               onClick={() => setIsGuideOpen(true)}
-              className="bg-white/[0.07] hover:bg-white/[0.13] text-white font-semibold px-4 py-2.5 rounded-full text-xs transition-colors cursor-pointer"
+              className="hidden sm:inline-flex bg-white/[0.07] hover:bg-white/[0.13] text-white font-semibold px-4 py-2 rounded-full text-xs transition-colors cursor-pointer whitespace-nowrap"
             >
               {isBn ? 'কীভাবে চালাবো?' : 'How It Works'}
             </button>
@@ -410,13 +420,13 @@ export const Home: React.FC<{ onOpenAIModal: () => void }> = ({ onOpenAIModal })
                 </button>
               </div>
 
-              <h1 className="font-display text-[clamp(2rem,4.3vw,3.45rem)] font-extrabold text-[#F5F4F0] leading-[1.04] tracking-[-0.03em]">
-                {obsessedArtist
+              <h1 className="font-display text-[clamp(1.85rem,4.3vw,3.45rem)] font-extrabold text-[#F5F4F0] leading-[1.06] tracking-[-0.03em]">
+                {heroMatchesObsessed && obsessedArtist
                   ? `Your room is tuned to ${obsessedArtist.artistName}.`
                   : `Settle in, ${user?.displayName || 'Listener'}.`}
               </h1>
               <p className="text-sm sm:text-[15px] text-[#B4B4C0] max-w-xl leading-relaxed">
-                {obsessedArtist ? obsessedArtist.behaviorSubtitle : circadian.moodSubtitle}
+                {heroMatchesObsessed && obsessedArtist ? obsessedArtist.behaviorSubtitle : circadian.moodSubtitle}
               </p>
             </div>
 
@@ -461,7 +471,7 @@ export const Home: React.FC<{ onOpenAIModal: () => void }> = ({ onOpenAIModal })
             </div>
           </div>
 
-          <div className="lg:col-span-5 relative h-60 sm:h-72 lg:h-auto lg:min-h-[370px] overflow-hidden">
+          <div className="lg:col-span-5 relative h-52 sm:h-72 lg:h-auto lg:min-h-[370px] overflow-hidden">
             <motion.div
               initial={{ scale: 1.07, opacity: 0.85 }}
               animate={{ scale: 1.02, opacity: 1 }}
@@ -470,12 +480,12 @@ export const Home: React.FC<{ onOpenAIModal: () => void }> = ({ onOpenAIModal })
             >
               <CoverArt
                 src={heroArt}
-                alt={obsessedArtist?.artistName || heroTrack?.title || 'Personalized studio stage'}
-                className="w-full h-full object-cover object-top"
+                alt={heroMatchesObsessed && obsessedArtist ? obsessedArtist.artistName : heroTrack?.title || 'Personalized studio stage'}
+                className="w-full h-full object-cover object-[50%_18%]"
               />
             </motion.div>
             <div className="hidden lg:block absolute inset-0 bg-gradient-to-l from-transparent via-[#0E0E15]/30 to-[#0E0E15]" />
-            <div className="lg:hidden absolute inset-0 bg-gradient-to-b from-[#0E0E15] via-transparent to-[#0E0E15]/55" />
+            <div className="lg:hidden absolute inset-0 bg-gradient-to-b from-[#0E0E15] via-transparent to-[#0E0E15]/45" />
           </div>
         </div>
       </motion.section>

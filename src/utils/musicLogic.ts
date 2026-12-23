@@ -139,14 +139,34 @@ export function formatCompactCount(count: number): string {
 }
 
 export function normalizeTrackKey(title: string, artist: string): string {
-  const clean = (s: string) =>
-    s
+  const cleanTitle = (s: string) =>
+    (s || '')
       .toLowerCase()
       .split(/\s*(?:\|\||\|)\s*/)[0]
       .replace(/\(.*?\)|\[.*?\]/g, '')
+      .replace(/\s*-\s*from\s+["'“”]?[^"'“”]+["'“”]?/gi, '')
       .replace(/[^a-z0-9\u0980-\u09FF]+/g, ' ')
       .trim();
-  return `${clean(title)}::${clean(artist)}`;
+
+  const cleanArtist = (s: string) => {
+    const cleaned = (s || '')
+      .toLowerCase()
+      .replace(/\s*-\s*topic$/i, '')
+      .replace(/\s*\(.*?\)|\s*\[.*?\]/g, '')
+      .replace(/\b(feat|ft)\.?\s+/gi, ',')
+      .replace(/[^a-z0-9,\u0980-\u09FF]+/g, ' ');
+    const tokens = Array.from(
+      new Set(
+        cleaned
+          .split(',')
+          .map((part) => part.trim())
+          .filter(Boolean)
+      )
+    ).sort();
+    return tokens[0] || cleaned.trim();
+  };
+
+  return `${cleanTitle(title)}::${cleanArtist(artist)}`;
 }
 
 export function deduplicateTracks(tracks: Track[]): Track[] {
@@ -1893,4 +1913,41 @@ export function pickCleanHeroTrackForArtist(tracks: Track[], artistName: string)
   return [...cleanCandidates].sort((a, b) => scoreCandidate(b) - scoreCandidate(a))[0] || null;
 }
 
+export function filterDistinctTracks(excludeTracks: Track[], candidates: Track[]): Track[] {
+  if (!Array.isArray(candidates) || candidates.length === 0) return [];
+  const seenIds = new Set(excludeTracks.map((t) => t.id));
+  const seenKeys = new Set(excludeTracks.map((t) => normalizeTrackKey(t.title, t.artist)));
+  const unique = candidates.filter(
+    (t) => !seenIds.has(t.id) && !seenKeys.has(normalizeTrackKey(t.title, t.artist))
+  );
+  return unique.length > 0 ? unique : candidates;
+}
 
+export function updateListeningEventDuration(
+  events: ListeningEvent[],
+  eventId: string,
+  listenedSeconds: number,
+  maxDurationSeconds = 0
+): ListeningEvent[] {
+  if (!eventId || !Array.isArray(events) || events.length === 0) return events;
+  const raw = Math.max(0, Math.floor(Number.isFinite(listenedSeconds) ? listenedSeconds : 0));
+  const capped = maxDurationSeconds > 0 ? Math.min(raw, Math.ceil(maxDurationSeconds)) : raw;
+  let changed = false;
+  const next = events.map((ev) => {
+    if (ev.id !== eventId) return ev;
+    if (capped <= ev.durationSeconds) return ev;
+    changed = true;
+    return { ...ev, durationSeconds: capped };
+  });
+  return changed ? next : events;
+}
+
+export function formatListeningDurationShort(secs: number): string {
+  if (!Number.isFinite(secs) || secs <= 0) return '0m';
+  const total = Math.floor(secs);
+  if (total < 60) return `${total}s`;
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  return `${mins}m`;
+}

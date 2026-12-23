@@ -268,11 +268,17 @@ export const Explore: React.FC = () => {
               <span>{chartsSourceLabel}</span>
             ) : (
               <span>
-                Real-time community leaderboard ·{' '}
-                <span className="text-[#F5F4F0] font-semibold tabular-nums">
-                  {formatCompactCount(hypeStats.totalSignals)}
-                </span>{' '}
-                live {hypeStats.totalSignals === 1 ? 'signal' : 'signals'}
+                {hypeStats.totalSignals > 0 ? (
+                  <>
+                    Real-time community leaderboard ·{' '}
+                    <span className="text-[#F5F4F0] font-semibold tabular-nums">
+                      {formatCompactCount(hypeStats.totalSignals)}
+                    </span>{' '}
+                    live {hypeStats.totalSignals === 1 ? 'signal' : 'signals'}
+                  </>
+                ) : (
+                  'Global chart baseline · Tap Hype to boost live rankings'
+                )}
               </span>
             )}
           </div>

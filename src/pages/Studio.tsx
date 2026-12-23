@@ -411,13 +411,23 @@ export const Studio: React.FC = () => {
           </div>
 
           {!fbUser && (
-            <div className="p-3.5 rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/35 text-xs text-[#FCD34D] flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>
-                {isBn
-                  ? 'ফাইল আপলোড ও সাবমিট করতে উপরে "Google দিয়ে লগইন করুন" বাটনে ক্লিক করুন।'
-                  : 'Connect a verified Google account above to upload files and submit tracks for approval.'}
-              </span>
+            <div className="p-4 rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/35 text-xs text-[#FCD34D] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>
+                  {isBn
+                    ? 'গান আপলোড ও সাবমিট করতে আপনার Google অ্যাকাউন্ট সংযুক্ত করুন।'
+                    : 'Connect a verified Google account to unlock file uploads and submit releases.'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void signInWithGoogle()}
+                className="px-3.5 py-2 rounded-lg bg-[#FF3358] hover:bg-[#E6294B] text-white font-semibold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                <span>{isBn ? 'লগইন করুন' : 'Connect Google'}</span>
+              </button>
             </div>
           )}
 
@@ -466,6 +476,7 @@ export const Studio: React.FC = () => {
             </div>
           )}
 
+          <fieldset disabled={!fbUser} className={!fbUser ? 'space-y-5 opacity-55' : 'space-y-5'}>
           {/* Media Type Switcher */}
           <div className="grid grid-cols-2 gap-3">
             <button
@@ -714,6 +725,7 @@ export const Studio: React.FC = () => {
                 : 'Submit for Admin Approval'}
             </span>
           </button>
+          </fieldset>
         </form>
 
         <aside className="lg:col-span-4 space-y-4">

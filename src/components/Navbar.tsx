@@ -16,6 +16,7 @@ export const Navbar: React.FC<{ onOpenAIModal: () => void }> = ({ onOpenAIModal 
   const {
     user,
     logout,
+    activeTab,
     setActiveTab,
     setSelectedPlaylistDetail,
     setSelectedTrackDetail,
@@ -121,7 +122,8 @@ export const Navbar: React.FC<{ onOpenAIModal: () => void }> = ({ onOpenAIModal 
           </span>
         </motion.button>
 
-        {/* Global Search Bar */}
+        {/* Global Search Bar (hidden on Search page to avoid duplicate inputs) */}
+        {activeTab !== 'search' ? (
         <form
           onSubmit={handleQuickSearch}
           className="hidden sm:flex flex-1 max-w-xl items-center gap-2 bg-white/[0.045] hover:bg-white/[0.065] focus-within:bg-[#13131A] border border-white/[0.08] focus-within:border-[#FF3358]/65 focus-within:shadow-[0_0_0_3px_rgba(255,51,88,0.12)] rounded-full pl-4 pr-1.5 py-1 min-w-0 transition-all duration-200"
@@ -181,6 +183,9 @@ export const Navbar: React.FC<{ onOpenAIModal: () => void }> = ({ onOpenAIModal 
             {isBn ? 'খুঁজুন' : 'Search'}
           </motion.button>
         </form>
+        ) : (
+          <div className="hidden sm:block flex-1" />
+        )}
 
         <div className="flex items-center gap-1 sm:gap-2 shrink-0 ml-auto">
           <motion.button
@@ -207,7 +212,7 @@ export const Navbar: React.FC<{ onOpenAIModal: () => void }> = ({ onOpenAIModal 
             onClick={() => setIsGuideOpen(true)}
             aria-label={isBn ? 'কীভাবে ব্যবহার করবেন গাইড দেখুন' : 'Open Beginner Guide'}
             title={isBn ? 'সহজ গাইড' : 'How to use'}
-            className="bg-white/[0.045] hover:bg-white/[0.09] border border-white/[0.08] text-[#D4D4DC] hover:text-white p-1.5 sm:px-3 sm:py-1.5 rounded-full cursor-pointer min-w-[34px] min-h-[34px] sm:min-h-[36px] flex items-center justify-center gap-1.5 text-xs font-medium whitespace-nowrap transition-colors"
+            className="hidden sm:flex bg-white/[0.045] hover:bg-white/[0.09] border border-white/[0.08] text-[#D4D4DC] hover:text-white p-1.5 sm:px-3 sm:py-1.5 rounded-full cursor-pointer min-w-[34px] min-h-[34px] sm:min-h-[36px] items-center justify-center gap-1.5 text-xs font-medium whitespace-nowrap transition-colors"
           >
             <HelpCircle className="w-3.5 h-3.5 text-[#FF3358]" />
             <span className="hidden lg:inline">{isBn ? 'সহজ গাইড' : 'Guide'}</span>
@@ -215,7 +220,7 @@ export const Navbar: React.FC<{ onOpenAIModal: () => void }> = ({ onOpenAIModal 
           <button
             type="button"
             onClick={() => setShowMobileSearch((v) => !v)}
-            className="sm:hidden p-1.5 rounded-full bg-white/[0.05] border border-white/[0.09] text-[#F5F4F0] cursor-pointer min-w-[34px] min-h-[34px] flex items-center justify-center"
+            className="sm:hidden p-2 rounded-full bg-white/[0.05] border border-white/[0.09] text-[#F5F4F0] cursor-pointer min-w-[36px] min-h-[36px] flex items-center justify-center"
             aria-label={showMobileSearch ? 'Close search bar' : 'Open Global Search'}
           >
             {showMobileSearch ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
@@ -223,12 +228,12 @@ export const Navbar: React.FC<{ onOpenAIModal: () => void }> = ({ onOpenAIModal 
           <button
             type="button"
             onClick={onOpenAIModal}
-            className="md:hidden bg-white/[0.05] border border-white/[0.09] text-[#F5F4F0] p-1.5 rounded-full cursor-pointer min-w-[34px] min-h-[34px] flex items-center justify-center"
+            className="hidden sm:flex md:hidden bg-white/[0.05] border border-white/[0.09] text-[#F5F4F0] p-2 rounded-full cursor-pointer min-w-[36px] min-h-[36px] items-center justify-center"
             aria-label="Open AI DJ"
           >
             <Sparkles className="w-4 h-4 text-[#FF3358]" />
           </button>
-          <div className="md:hidden">
+          <div className="hidden sm:block md:hidden">
             <PWAInstallButton compact />
           </div>
 
