@@ -1,0 +1,6 @@
+{
+  "name": "GlobalBeat Music",
+  "description": "Ultimate global music streaming platform like Spotify and Apple Music with AI recommendations, playlists, and social community.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

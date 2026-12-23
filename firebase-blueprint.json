@@ -1,0 +1,573 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private synced user account profile, taste calibration, and UI settings",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this profile",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "username": {
+          "type": "string",
+          "description": "Public handle without @",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Avatar image URL (no oversized base64)",
+          "maxLength": 512
+        },
+        "bio": {
+          "type": "string",
+          "description": "Short listener bio",
+          "maxLength": 300
+        },
+        "favoriteGenres": {
+          "type": "array",
+          "description": "Bounded list of up to 20 preferred music genres"
+        },
+        "favoriteCreators": {
+          "type": "array",
+          "description": "Bounded list of up to 30 preferred creators/artists"
+        },
+        "uiLang": {
+          "type": "string",
+          "enum": ["en", "bn"],
+          "description": "Primary guide language preference"
+        },
+        "siteLang": {
+          "type": "string",
+          "description": "Active whole-site translation code",
+          "minLength": 2,
+          "maxLength": 12
+        },
+        "isDataSaver": {
+          "type": "boolean",
+          "description": "Whether background preloading is paused for bandwidth savings"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "username",
+        "avatarUrl",
+        "bio",
+        "favoriteGenres",
+        "favoriteCreators",
+        "uiLang",
+        "siteLang",
+        "isDataSaver",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserLibraryState": {
+      "title": "UserLibraryState",
+      "description": "Cross-device synchronized playlists, liked tracks, followed artists, and compact listening history",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this library state",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "likedTracks": {
+          "type": "array",
+          "description": "Up to 150 liked track metadata items"
+        },
+        "playlists": {
+          "type": "array",
+          "description": "Up to 40 user playlists"
+        },
+        "listeningHistory": {
+          "type": "array",
+          "description": "Up to 200 recent listening events for cross-device report sync"
+        },
+        "followedArtistIds": {
+          "type": "array",
+          "description": "Up to 80 followed artist IDs"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp"
+        }
+      },
+      "required": [
+        "ownerId",
+        "likedTracks",
+        "playlists",
+        "listeningHistory",
+        "followedArtistIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Server-managed administrator role allowlist document",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        }
+      },
+      "required": ["uid", "role"]
+    },
+    "CreatorTrack": {
+      "title": "CreatorTrack",
+      "description": "User-submitted or admin-uploaded audio/video music release with approval workflow",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "ownerUsername": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
+        },
+        "ownerAvatar": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "artist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "album": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "genre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["audio", "video"]
+        },
+        "duration": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "coverUrl": {
+          "type": "string",
+          "maxLength": 700
+        },
+        "audioUrl": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "videoUrl": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "youtubeId": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "lyrics": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "copyrightConfirmed": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "changes_requested", "approved", "rejected"]
+        },
+        "reviewNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "isPromoted": {
+          "type": "boolean"
+        },
+        "isFeatured": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "ownerName",
+        "ownerUsername",
+        "ownerAvatar",
+        "title",
+        "artist",
+        "album",
+        "genre",
+        "mediaType",
+        "duration",
+        "durationSeconds",
+        "coverUrl",
+        "audioUrl",
+        "videoUrl",
+        "youtubeId",
+        "lyrics",
+        "copyrightConfirmed",
+        "status",
+        "reviewNote",
+        "reviewedBy",
+        "isPromoted",
+        "isFeatured",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdCampaign": {
+      "title": "AdCampaign",
+      "description": "Admin-managed monetization ad or promotion campaign (audio, video, banner, popup)",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 360
+        },
+        "sponsorName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "type": {
+          "type": "string",
+          "enum": ["audio_preroll", "video_preroll", "banner", "popup"]
+        },
+        "formats": {
+          "type": "array",
+          "description": "Up to 4 enabled ad formats delivered by this campaign simultaneously"
+        },
+        "deliveryModes": {
+          "type": "string",
+          "enum": ["both", "audio_only", "video_only"]
+        },
+        "mediaUrl": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "audioMediaUrl": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "videoMediaUrl": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "youtubeId": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "coverUrl": {
+          "type": "string",
+          "maxLength": 700
+        },
+        "ctaLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "ctaUrl": {
+          "type": "string",
+          "maxLength": 700
+        },
+        "linkedTrackId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "targetGenre": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "skipAfterSeconds": {
+          "type": "number"
+        },
+        "frequencyEveryTracks": {
+          "type": "number"
+        },
+        "priority": {
+          "type": "number"
+        },
+        "startAtMs": {
+          "type": "number"
+        },
+        "endAtMs": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "paused", "ended"]
+        },
+        "impressions": {
+          "type": "number"
+        },
+        "plays": {
+          "type": "number"
+        },
+        "clicks": {
+          "type": "number"
+        },
+        "skips": {
+          "type": "number"
+        },
+        "completes": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "sponsorName",
+        "type",
+        "mediaUrl",
+        "youtubeId",
+        "coverUrl",
+        "ctaLabel",
+        "ctaUrl",
+        "linkedTrackId",
+        "targetGenre",
+        "skipAfterSeconds",
+        "frequencyEveryTracks",
+        "priority",
+        "startAtMs",
+        "endAtMs",
+        "status",
+        "impressions",
+        "plays",
+        "clicks",
+        "skips",
+        "completes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserModerationStatus": {
+      "title": "UserModerationStatus",
+      "description": "Admin-managed creator verification badge and account moderation status (isolated from user-writable profile)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isVerified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "warned", "suspended"] },
+        "publicReason": { "type": "string", "maxLength": 240 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "isVerified", "status", "publicReason", "updatedBy", "updatedAt"]
+    },
+    "AdminUserNote": {
+      "title": "AdminUserNote",
+      "description": "Private admin-only internal moderation note for a user account",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "note": { "type": "string", "maxLength": 1000 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "note", "updatedBy", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only administrative action log",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["track", "ad", "user", "announcement", "config", "chart", "staff", "system"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetLabel": { "type": "string", "maxLength": 160 },
+        "details": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "category", "action", "targetId", "targetLabel", "details", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Global platform broadcast banner managed by Admins",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 360 },
+        "tone": { "type": "string", "enum": ["info", "promo", "warning"] },
+        "ctaLabel": { "type": "string", "maxLength": 40 },
+        "ctaUrl": { "type": "string", "maxLength": 500 },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "message", "tone", "ctaLabel", "ctaUrl", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Global runtime feature flags, ad kill-switch, and maintenance mode settings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["global"] },
+        "adsEnabled": { "type": "boolean" },
+        "globalFrequencyCap": { "type": "number" },
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 400 },
+        "uploadsEnabled": { "type": "boolean" },
+        "allowHypeSignals": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "adsEnabled", "globalFrequencyCap", "maintenanceMode", "maintenanceMessage", "uploadsEnabled", "allowHypeSignals", "updatedBy", "updatedAt"]
+    },
+    "StaffRole": {
+      "title": "StaffRole",
+      "description": "Email-assigned multi-role staff & administrator access document",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "manager", "moderator", "staff"] },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "addedBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "role", "displayName", "active", "addedBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated synced listener profile and preferences (Admin read-only directory)"
+    },
+    "/users/{userId}/library/{docId}": {
+      "schema": { "$ref": "#/entities/UserLibraryState" },
+      "description": "Owner-isolated cross-device music library state (likes, playlists, history)"
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Legacy server-managed administrator role documents"
+    },
+    "/staffRoles/{roleId}": {
+      "schema": { "$ref": "#/entities/StaffRole" },
+      "description": "Email-assigned live RBAC roles (super_admin, admin, manager, moderator, staff)"
+    },
+    "/creatorTracks/{trackId}": {
+      "schema": { "$ref": "#/entities/CreatorTrack" },
+      "description": "User-submitted and admin-uploaded audio/video music releases with pending/approved workflow"
+    },
+    "/adCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/AdCampaign" },
+      "description": "Admin-managed monetization ads, banners, pop-ups, and analytics counters"
+    },
+    "/userStatus/{userId}": {
+      "schema": { "$ref": "#/entities/UserModerationStatus" },
+      "description": "Admin-controlled verification badges and account suspension/warning status"
+    },
+    "/adminUserNotes/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUserNote" },
+      "description": "Private admin-only internal notes on listener/creator accounts"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable append-only audit trail of admin actions"
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Global broadcast banners visible to listeners when active"
+    },
+    "/platformConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Global feature flags, ad kill-switch, and maintenance mode"
+    }
+  }
+}
