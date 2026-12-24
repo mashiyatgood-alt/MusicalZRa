@@ -20,10 +20,17 @@ export interface Track {
   audioUrl: string;
   videoUrl?: string;
   youtubeId?: string;
+  youtubeTitle?: string;
+  audioDurationSeconds?: number;
+  youtubeDurationSeconds?: number;
   source?: TrackSource;
   isFullTrack?: boolean;
   lyrics: string;
   syncedLyrics?: string;
+  lyricSource?: 'lrclib' | 'youtube' | 'jiosaavn' | 'ovh' | 'lyrist' | 'web' | 'none';
+  lyricDurationSeconds?: number;
+  lyricMode?: 'audio' | 'video';
+  lyricDurationMismatchSeconds?: number;
   hypeCount: number;
   likesCount: number;
   year: number;

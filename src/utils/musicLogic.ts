@@ -138,6 +138,33 @@ export function formatCompactCount(count: number): string {
   return String(Math.floor(count));
 }
 
+export function isTrackDurationCompatible(
+  durationA?: number,
+  durationB?: number,
+  toleranceSeconds = 15
+): boolean {
+  const a = Number(durationA || 0);
+  const b = Number(durationB || 0);
+  // Skip check when either duration is missing or a 30s preview clip
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 45 || b <= 45) return true;
+  return Math.abs(a - b) <= toleranceSeconds;
+}
+
+export function getLyricOffsetStorageKey(
+  trackId: string,
+  mode: 'audio' | 'video',
+  youtubeId?: string | null
+): string {
+  const safeId = (trackId || '').trim();
+  const suffix = mode === 'video' && youtubeId ? `video:${youtubeId}` : mode;
+  return `zunelora_lyric_offset:${safeId}:${suffix}`;
+}
+
+function getEffectiveDurationSeconds(track: Pick<Track, 'durationSeconds' | 'duration'>): number {
+  if (track.durationSeconds && track.durationSeconds > 0) return track.durationSeconds;
+  return parseDurationSeconds(track.duration || '');
+}
+
 export function normalizeTrackKey(title: string, artist: string): string {
   const cleanTitle = (s: string) =>
     (s || '')
@@ -163,7 +190,8 @@ export function normalizeTrackKey(title: string, artist: string): string {
           .filter(Boolean)
       )
     ).sort();
-    return tokens[0] || cleaned.trim();
+    // Preserve full sorted artist set so distinct collaborations never collide
+    return tokens.length > 0 ? tokens.join('|') : cleaned.trim();
   };
 
   return `${cleanTitle(title)}::${cleanArtist(artist)}`;
@@ -178,6 +206,10 @@ export function deduplicateTracks(tracks: Track[]): Track[] {
       map.set(key, track);
       continue;
     }
+    const trackDur = getEffectiveDurationSeconds(track);
+    const existingDur = getEffectiveDurationSeconds(existing);
+    const durationsMatch = isTrackDurationCompatible(trackDur, existingDur, 15);
+
     const currentScore =
       (track.isFullTrack && track.audioUrl ? 8 : 0) +
       (track.audioUrl ? 3 : 0) +
@@ -191,15 +223,15 @@ export function deduplicateTracks(tracks: Track[]): Track[] {
     if (currentScore > existingScore) {
       map.set(key, {
         ...track,
-        audioUrl: track.audioUrl || existing.audioUrl,
-        youtubeId: track.youtubeId || existing.youtubeId,
+        audioUrl: track.audioUrl || (durationsMatch ? existing.audioUrl : ''),
+        youtubeId: track.youtubeId || (durationsMatch ? existing.youtubeId : undefined),
         hypeCount: Math.max(track.hypeCount, existing.hypeCount),
       });
     } else {
       map.set(key, {
         ...existing,
-        audioUrl: existing.audioUrl || track.audioUrl,
-        youtubeId: existing.youtubeId || track.youtubeId,
+        audioUrl: existing.audioUrl || (durationsMatch ? track.audioUrl : ''),
+        youtubeId: existing.youtubeId || (durationsMatch ? track.youtubeId : undefined),
         hypeCount: Math.max(track.hypeCount, existing.hypeCount),
       });
     }
@@ -570,19 +602,22 @@ export function scoreTrackMatch(
   }
 
   const titleRatio = titleHits / targetTokens.length;
-  if (titleRatio < 0.75) return 0;
+  const minTitleRatio = artistMatched ? 0.8 : 0.9;
+  if (titleRatio < minTitleRatio) return 0;
 
   // Reject bloated mashup titles like "Pal Pal ... Jukebox" when candidate has too many extra words
-  if (candTitleTokens.length > targetTokens.length + 4 && !artistMatched) {
+  if (candTitleTokens.length > targetTokens.length + 3 && !artistMatched) {
     return 0;
   }
 
-  // Duration sanity check when both durations are known (>45s, skip 30s iTunes/Deezer previews)
+  // Strict duration sanity check (±15s blocks wrong edits, extended mixes, and different songs)
   let durationBonus = 0;
-  if (targetDurationSeconds > 45 && candidate.durationSeconds && candidate.durationSeconds > 0) {
-    const diff = Math.abs(candidate.durationSeconds - targetDurationSeconds);
-    if (diff > 35) return 0;
-    if (diff <= 12) durationBonus = 0.25;
+  const candDuration = getEffectiveDurationSeconds(candidate);
+  if (targetDurationSeconds > 45 && candDuration > 0) {
+    const diff = Math.abs(candDuration - targetDurationSeconds);
+    if (diff > 15) return 0;
+    if (diff <= 5) durationBonus = 0.35;
+    else if (diff <= 10) durationBonus = 0.2;
   }
 
   const extraWordPenalty = Math.max(0, candTitleTokens.length - targetTokens.length) * 0.05;
@@ -634,10 +669,19 @@ export function rankSearchResults(tracks: Track[], query: string): Track[] {
 const NON_SONG_VIDEO_REGEX =
   /\b(reaction|review|breakdown|explained|whatsapp\s*status|status\s*video|teaser|trailer|behind\s*the\s*scenes|making\s*of|interview|podcast|tutorial|lesson|chord|guitar\s*tab|piano\s*tutorial|jukebox|full\s*album|playlist|shorts|fan\s*edit|amv|live\s*at|live\s*performance|live\s*concert|concert\s*film|acoustic\s*live)\b/i;
 
-export function doesYoutubeTitleMatchTrack(ytTitle: string, ytChannel: string, track: Track): boolean {
+export function doesYoutubeTitleMatchTrack(
+  ytTitle: string,
+  ytChannel: string,
+  track: Track,
+  ytDurationSeconds = 0
+): boolean {
   if (hasUnwantedVariant({ title: ytTitle, artist: ytChannel, album: '', coverUrl: '' }, track.title)) return false;
   const nonSongMatch = `${ytTitle}`.match(NON_SONG_VIDEO_REGEX);
   if (nonSongMatch && !track.title.toLowerCase().includes(nonSongMatch[1].toLowerCase())) {
+    return false;
+  }
+  const trackDur = getEffectiveDurationSeconds(track);
+  if (!isTrackDurationCompatible(trackDur, ytDurationSeconds, 22)) {
     return false;
   }
   const cleaned = cleanLyricsQuery(track.title, track.artist);
@@ -647,7 +691,7 @@ export function doesYoutubeTitleMatchTrack(ytTitle: string, ytChannel: string, t
   if (targetTokens.length === 0 || ytTokens.length === 0) return false;
   const ytSet = new Set(ytTokens);
   const hits = targetTokens.filter((t) => ytSet.has(t) || ytTokens.some((y) => editDistanceOneOrZero(t, y))).length;
-  if (hits / targetTokens.length < 0.65) return false;
+  if (hits / targetTokens.length < 0.78) return false;
 
   const cleanArtist = (cleaned.artist || '')
     .replace(/\s*-\s*Topic$/i, '')
@@ -668,7 +712,7 @@ export function doesYoutubeTitleMatchTrack(ytTitle: string, ytChannel: string, t
         (aTok) =>
           ytSet.has(aTok) ||
           ytTokens.some((y) => editDistanceOneOrZero(aTok, y)) ||
-          (aTok.length >= 4 && ytCompact.includes(aTok))
+          (aTok.length >= 6 && ytCompact.includes(aTok))
       );
     if (!artistMatched) return false;
   }
@@ -728,7 +772,7 @@ export function scoreYoutubeCandidate(
         (aTok) =>
           ytSet.has(aTok) ||
           ytTokens.some((y) => editDistanceOneOrZero(aTok, y)) ||
-          (aTok.length >= 4 && ytCompact.includes(aTok))
+          (aTok.length >= 6 && ytCompact.includes(aTok))
       );
       if (!artistMatched) return 0;
     }
@@ -744,26 +788,30 @@ export function scoreYoutubeCandidate(
     if (matched) titleHits++;
   }
   const titleRatio = titleHits / targetTokens.length;
-  const minTitleRatio = artistMatched && targetTokens.length >= 3 ? 0.66 : 0.75;
+  const minTitleRatio = artistMatched && targetTokens.length >= 3 ? 0.72 : 0.8;
   if (titleRatio < minTitleRatio) return 0;
 
   // Reject bloated unrelated titles (e.g. compilations / mashups)
-  if (titlePool.length > targetTokens.length + 6) return 0;
+  if (titlePool.length > targetTokens.length + 5) return 0;
 
-  // Duration sanity check (±45s allows official MVs with short intros/outros while blocking shorts, teasers, and 10m reactions)
+  // Tighter duration sanity check (±22s blocks wrong cuts/versions and heavy dialogue intros)
   let durationBonus = 0;
-  if (targetDurationSeconds > 45 && candidate.durationSeconds && candidate.durationSeconds > 0) {
-    const diff = Math.abs(candidate.durationSeconds - targetDurationSeconds);
-    if (diff > 45) return 0;
-    if (diff <= 12) durationBonus = 0.28;
-    else if (diff <= 25) durationBonus = 0.14;
+  const candDuration = getEffectiveDurationSeconds(candidate);
+  if (targetDurationSeconds > 45 && candDuration > 0) {
+    const diff = Math.abs(candDuration - targetDurationSeconds);
+    if (diff > 22) return 0;
+    if (diff <= 5) durationBonus = 0.38;
+    else if (diff <= 12) durationBonus = 0.25;
+    else if (diff <= 18) durationBonus = 0.1;
   }
 
-  // Prefer official audio/video, Topic, and VEVO uploads as tie-breakers
+  // Prefer Topic / Official Audio / VEVO uploads that stay tightly aligned with studio audio timing
   let officialBonus = 0;
-  if (/\bofficial\s+(music\s+)?(video|audio)\b/i.test(candidate.title)) officialBonus += 0.2;
-  else if (/\blyric(s|al)?\b/i.test(candidate.title)) officialBonus += 0.08;
-  if (/\bvevo\b/i.test(rawCandArtist) || /-\s*topic$/i.test(rawCandArtist)) officialBonus += 0.18;
+  if (/\bofficial\s+audio\b/i.test(candidate.title)) officialBonus += 0.22;
+  else if (/\bofficial\s+(music\s+)?video\b/i.test(candidate.title)) officialBonus += 0.18;
+  else if (/\blyric(s|al)?\b/i.test(candidate.title)) officialBonus += 0.1;
+  if (/-\s*topic$/i.test(rawCandArtist)) officialBonus += 0.2;
+  else if (/\bvevo\b/i.test(rawCandArtist)) officialBonus += 0.18;
   else if (KNOWN_LABELS.some((l) => rawCandArtist.toLowerCase().includes(l))) officialBonus += 0.1;
 
   const extraWordPenalty = Math.max(0, titlePool.length - targetTokens.length) * 0.04;
@@ -781,7 +829,7 @@ export function selectVerifiedYoutubeMatches(
   targetArtist: string,
   targetDurationSeconds = 0,
   maxAlternatives = 4
-): { videoId: string; alternativeIds: string[]; title: string } | null {
+): { videoId: string; alternativeIds: string[]; title: string; durationSeconds: number } | null {
   if (!Array.isArray(candidates) || candidates.length === 0) return null;
 
   const cleanedTarget = cleanLyricsQuery(targetTitle, targetArtist);
@@ -795,7 +843,7 @@ export function selectVerifiedYoutubeMatches(
     !GENERIC_ARTIST_PLACEHOLDERS.has(artistLower) &&
     !KNOWN_LABELS.some((l) => artistLower === l);
 
-  const minScore = hasMeaningfulArtist ? 1.1 : 0.78;
+  const minScore = hasMeaningfulArtist ? 1.2 : 0.85;
   const seen = new Set<string>();
 
   const scored = candidates
@@ -823,7 +871,123 @@ export function selectVerifiedYoutubeMatches(
       .map((item) => item.track.youtubeId)
       .filter((id): id is string => Boolean(id)),
     title: primary.title || targetTitle,
+    durationSeconds: getEffectiveDurationSeconds(primary),
   };
+}
+
+export interface LrclibHit {
+  trackName?: string;
+  artistName?: string;
+  albumName?: string;
+  duration?: number;
+  syncedLyrics?: string;
+  plainLyrics?: string;
+}
+
+export function pickBestLrclibMatch(
+  hits: LrclibHit[],
+  targetTitle: string,
+  targetArtist: string,
+  targetDurationSeconds = 0,
+  maxDurationDiffSeconds = 15
+): LrclibHit | null {
+  if (!Array.isArray(hits) || hits.length === 0) return null;
+
+  const cleanedTarget = cleanLyricsQuery(targetTitle, targetArtist);
+  const effectiveTitle = cleanedTarget.title || targetTitle;
+  const targetTitleTokens = tokenizeMatchText(effectiveTitle);
+  if (targetTitleTokens.length === 0) return null;
+
+  // Preserve ALL co-artists (e.g. "Mithoon, Arijit Singh") so composer-first credits still match LRCLIB singer entries
+  const rawArtistSegments = (targetArtist || '')
+    .split(/,|&|\bfeat\.?\b|\bft\.?\b/i)
+    .map((seg) =>
+      seg
+        .replace(/\s*-\s*Topic$/i, '')
+        .replace(/VEVO$/i, '')
+        .trim()
+    )
+    .filter((seg) => {
+      const lower = seg.toLowerCase();
+      return (
+        Boolean(seg) &&
+        !GENERIC_ARTIST_PLACEHOLDERS.has(lower) &&
+        !KNOWN_LABELS.some((l) => lower === l)
+      );
+    });
+  if (cleanedTarget.artist) {
+    const cleanFirst = cleanedTarget.artist
+      .replace(/\s*-\s*Topic$/i, '')
+      .replace(/VEVO$/i, '')
+      .trim();
+    if (cleanFirst && !rawArtistSegments.some((s) => s.toLowerCase() === cleanFirst.toLowerCase())) {
+      rawArtistSegments.unshift(cleanFirst);
+    }
+  }
+  const hasMeaningfulArtist = rawArtistSegments.length > 0;
+  const targetArtistTokens = hasMeaningfulArtist
+    ? Array.from(new Set(rawArtistSegments.flatMap((seg) => tokenizeMatchText(seg))))
+    : [];
+
+  let bestHit: LrclibHit | null = null;
+  let bestScore = -1;
+
+  for (const hit of hits) {
+    if (!hit) continue;
+    const synced = typeof hit.syncedLyrics === 'string' ? hit.syncedLyrics.trim() : '';
+    const plain = typeof hit.plainLyrics === 'string' ? hit.plainLyrics.trim() : '';
+    if (!synced && !plain) continue;
+
+    const hitTitle = String(hit.trackName || '').trim();
+    const hitArtist = String(hit.artistName || '').trim();
+    const hitAlbum = String(hit.albumName || '').trim();
+
+    if (hasUnwantedVariant({ title: hitTitle, artist: hitArtist, album: hitAlbum, coverUrl: '' }, targetTitle)) {
+      continue;
+    }
+
+    const hitTitleTokens = tokenizeMatchText(hitTitle);
+    if (hitTitleTokens.length === 0) continue;
+
+    let artistMatched = false;
+    if (targetArtistTokens.length > 0) {
+      const hitArtistTokens = tokenizeMatchText(hitArtist);
+      artistMatched = targetArtistTokens.some((aTok) =>
+        hitArtistTokens.some((hTok) => hTok === aTok || editDistanceOneOrZero(aTok, hTok))
+      );
+      if (!artistMatched) continue;
+    }
+
+    let titleHits = 0;
+    for (const tok of targetTitleTokens) {
+      if (hitTitleTokens.some((hTok) => hTok === tok || editDistanceOneOrZero(tok, hTok))) {
+        titleHits++;
+      }
+    }
+    const titleRatio = titleHits / targetTitleTokens.length;
+    if (titleRatio < 0.8) continue;
+
+    const hitDur = Number(hit.duration || 0);
+    let durationBonus = 0;
+    if (targetDurationSeconds > 45 && hitDur > 0) {
+      const diff = Math.abs(hitDur - targetDurationSeconds);
+      if (diff > maxDurationDiffSeconds) continue;
+      durationBonus = Math.max(0, (maxDurationDiffSeconds - diff) / maxDurationDiffSeconds) * 0.6;
+    }
+
+    const exactBonus = targetTitleTokens.join(' ') === hitTitleTokens.join(' ') ? 0.35 : 0;
+    const syncedBonus = synced ? 0.5 : 0;
+    const extraWordPenalty = Math.max(0, hitTitleTokens.length - targetTitleTokens.length) * 0.05;
+    const score =
+      titleRatio + (artistMatched ? 0.45 : 0) + durationBonus + exactBonus + syncedBonus - extraWordPenalty;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestHit = hit;
+    }
+  }
+
+  return bestHit;
 }
 
 export function computeListeningReport(
@@ -1083,12 +1247,14 @@ export function parseLrcLyrics(lrc: string): Array<{ time: number; text: string 
 
 export function findActiveLyricIndex(
   lines: Array<{ time: number; text: string }>,
-  currentTimeSeconds: number
+  currentTimeSeconds: number,
+  leadSeconds = 0
 ): number {
   if (!lines || lines.length === 0) return -1;
+  const effectiveTime = currentTimeSeconds + (Number.isFinite(leadSeconds) ? leadSeconds : 0);
   let active = -1;
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i].time <= currentTimeSeconds + 0.25) {
+    if (lines[i].time <= effectiveTime) {
       active = i;
     } else {
       break;

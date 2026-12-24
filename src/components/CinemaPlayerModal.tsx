@@ -36,7 +36,13 @@ import { AudioVisualizer } from './AudioVisualizer';
 import { LyricQuoteModal } from './LyricQuoteModal';
 import { RingtoneCutterModal } from './RingtoneCutterModal';
 import { KaraokeRecorderCard } from './KaraokeRecorderCard';
-import { formatDuration, parseLrcLyrics, findActiveLyricIndex, applyLyricTimeOffset } from '../utils/musicLogic';
+import {
+  formatDuration,
+  parseLrcLyrics,
+  findActiveLyricIndex,
+  applyLyricTimeOffset,
+  getLyricOffsetStorageKey,
+} from '../utils/musicLogic';
 import { findWorldLanguage } from '../data/worldLanguages';
 import { AmbientSoundType, AudioStylePreset, EQPreset } from '../types';
 
@@ -209,16 +215,66 @@ export const CinemaPlayerModal: React.FC = () => {
     }
   };
 
+  const lyricOffsetKey = useMemo(
+    () =>
+      currentTrack
+        ? getLyricOffsetStorageKey(currentTrack.id, playbackMode, activeYoutubeId)
+        : '',
+    [currentTrack?.id, playbackMode, activeYoutubeId]
+  );
+
+  // Restore saved offset per track + mode so manual sync adjustments persist
   useEffect(() => {
-    setLyricOffsetSec(0);
+    if (!lyricOffsetKey) {
+      setLyricOffsetSec(0);
+      return;
+    }
+    try {
+      const saved = localStorage.getItem(lyricOffsetKey);
+      const parsed = saved !== null ? Number(saved) : 0;
+      setLyricOffsetSec(Number.isFinite(parsed) ? Number(parsed.toFixed(1)) : 0);
+    } catch {
+      setLyricOffsetSec(0);
+    }
+  }, [lyricOffsetKey]);
+
+  const updateLyricOffset = (next: number | ((prev: number) => number)) => {
+    setLyricOffsetSec((prev) => {
+      const raw = typeof next === 'function' ? next(prev) : next;
+      const rounded = Number(Math.max(-30, Math.min(30, raw)).toFixed(1));
+      if (lyricOffsetKey) {
+        try {
+          if (rounded === 0) localStorage.removeItem(lyricOffsetKey);
+          else localStorage.setItem(lyricOffsetKey, String(rounded));
+        } catch {}
+      }
+      return rounded;
+    });
+  };
+
+  const resolvedDurationBucket = duration > 45 ? Math.round(duration / 10) : 0;
+
+  useEffect(() => {
     setShowTranslatedLyrics(false);
     setLyricMeaning('');
     setTranslatedLines([]);
     setLyricTranslateError(null);
+  }, [currentTrack?.id]);
+
+  useEffect(() => {
     if (!isCinemaOpen || !currentTrack) return;
     let cancelled = false;
     setLoadingLyrics(true);
-    fetchLyricsForTrack(currentTrack).then((text) => {
+    const modeDuration =
+      playbackMode === 'video'
+        ? currentTrack.youtubeDurationSeconds || duration || currentTrack.durationSeconds || 0
+        : currentTrack.audioDurationSeconds || duration || currentTrack.durationSeconds || 0;
+
+    fetchLyricsForTrack(currentTrack, {
+      mode: playbackMode,
+      youtubeId: playbackMode === 'video' ? activeYoutubeId || currentTrack.youtubeId || '' : currentTrack.youtubeId || '',
+      durationSeconds: modeDuration,
+    }).then((text) => {
       if (!cancelled) {
         setLyricsText(text);
         setLoadingLyrics(false);
@@ -227,7 +283,7 @@ export const CinemaPlayerModal: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [isCinemaOpen, currentTrack?.id]);
+  }, [isCinemaOpen, currentTrack?.id, playbackMode, activeYoutubeId, resolvedDurationBucket]);
 
   const targetTranslateLangCode = siteLang && siteLang !== 'en' ? siteLang : isBn ? 'bn' : 'bn';
   const targetTranslateLangInfo = findWorldLanguage(targetTranslateLangCode);
@@ -1084,34 +1140,60 @@ export const CinemaPlayerModal: React.FC = () => {
             </div>
 
             {syncedLines.length > 0 && (
-              <div className="w-full flex items-center justify-between gap-2 pt-2 text-[11px] text-[#9E9EA9]">
-                <span>{isBn ? 'লিরিক্স টাইমিং সমন্বয়:' : 'Lyrics sync offset:'}</span>
-                <div className="flex items-center gap-1 font-mono">
-                  <button
-                    type="button"
-                    onClick={() => setLyricOffsetSec((v) => Number((v - 0.5).toFixed(1)))}
-                    className="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-white cursor-pointer"
-                  >
-                    -0.5s
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLyricOffsetSec(0)}
-                    title="Reset lyrics timing offset"
-                    className="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.1] text-[#C5C5CE] flex items-center gap-1 cursor-pointer"
-                  >
-                    <RotateCcw className="w-2.5 h-2.5" />
-                    <span data-no-translate="true" translate="no">
-                      {lyricOffsetSec > 0 ? `+${lyricOffsetSec}s` : `${lyricOffsetSec}s`}
+              <div className="w-full space-y-1.5 pt-2 text-[11px] text-[#9E9EA9]">
+                {Math.abs(currentTrack.lyricDurationMismatchSeconds || 0) >= 6 && (
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#FFB547]/10 border border-[#FFB547]/25 text-[#FFD38A] text-[10px]">
+                    <span>
+                      {isBn
+                        ? `এই ${playbackMode === 'video' ? 'ভিডিওর' : 'অডিওর'} দৈর্ঘ্য লিরিক্স টাইমিং থেকে প্রায় ${Math.abs(
+                            currentTrack.lyricDurationMismatchSeconds || 0
+                          )}s ভিন্ন — নিচ থেকে সিঙ্ক সমন্বয় করুন।`
+                        : `Track length differs ~${Math.abs(
+                            currentTrack.lyricDurationMismatchSeconds || 0
+                          )}s from lyric timing — fine-tune offset below.`}
                     </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLyricOffsetSec((v) => Number((v + 0.5).toFixed(1)))}
-                    className="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-white cursor-pointer"
-                  >
-                    +0.5s
-                  </button>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span>
+                    {isBn ? 'লিরিক্স টাইমিং সমন্বয়' : 'Lyrics sync offset'}
+                    {currentTrack.lyricSource === 'youtube'
+                      ? isBn
+                        ? ' · ভিডিও ক্যাপশন'
+                        : ' · Video captions'
+                      : currentTrack.lyricSource === 'lrclib'
+                      ? isBn
+                        ? ' · স্টুডিও টাইমিং'
+                        : ' · Studio timing'
+                      : ''}
+                  </span>
+                  <div className="flex items-center gap-1 font-mono">
+                    <button
+                      type="button"
+                      onClick={() => updateLyricOffset((v) => v - 0.5)}
+                      className="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-white cursor-pointer"
+                    >
+                      -0.5s
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateLyricOffset(0)}
+                      title="Reset lyrics timing offset"
+                      className="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.1] text-[#C5C5CE] flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      <span data-no-translate="true" translate="no">
+                        {lyricOffsetSec > 0 ? `+${lyricOffsetSec}s` : `${lyricOffsetSec}s`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateLyricOffset((v) => v + 0.5)}
+                      className="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-white cursor-pointer"
+                    >
+                      +0.5s
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

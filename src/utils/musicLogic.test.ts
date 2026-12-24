@@ -852,3 +852,163 @@ test('formatListeningDurationShort reports real seconds under one minute', () =>
   assert.equal(formatListeningDurationShort(125), '2m');
   assert.equal(formatListeningDurationShort(3720), '1h 2m');
 });
+
+test('deduplicateTracks keeps distinct collaborations separate and blocks incompatible duration cross-merging', () => {
+  const collabA: Track = {
+    ...sampleTracks[1],
+    id: 'collab-a',
+    title: 'Dil Se',
+    artist: 'A.R. Rahman, Arijit Singh',
+    durationSeconds: 240,
+    audioUrl: 'https://example.com/a.mp3',
+    youtubeId: undefined,
+  };
+  const collabB: Track = {
+    ...sampleTracks[1],
+    id: 'collab-b',
+    title: 'Dil Se',
+    artist: 'A.R. Rahman, Shreya Ghoshal',
+    durationSeconds: 240,
+    audioUrl: '',
+    youtubeId: 'yt-shreya',
+  };
+  const kept = deduplicateTracks([collabA, collabB]);
+  assert.equal(kept.length, 2);
+  assert.equal(kept[0].youtubeId, undefined);
+
+  const shortCut: Track = {
+    ...sampleTracks[1],
+    id: 'cut-short',
+    title: 'Same Song',
+    artist: 'Exact Artist',
+    durationSeconds: 180,
+    audioUrl: 'https://example.com/short.mp3',
+    youtubeId: undefined,
+  };
+  const extendedCut: Track = {
+    ...sampleTracks[1],
+    id: 'cut-long',
+    title: 'Same Song',
+    artist: 'Exact Artist',
+    durationSeconds: 260,
+    audioUrl: '',
+    youtubeId: 'yt-extended',
+  };
+  const merged = deduplicateTracks([shortCut, extendedCut]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].youtubeId, undefined);
+});
+
+test('scoreTrackMatch and selectVerifiedYoutubeMatches enforce strict duration bounds', async () => {
+  const { scoreTrackMatch, selectVerifiedYoutubeMatches, isTrackDurationCompatible, doesYoutubeTitleMatchTrack } =
+    await import('./musicLogic');
+
+  assert.equal(isTrackDurationCompatible(200, 214, 15), true);
+  assert.equal(isTrackDurationCompatible(200, 240, 15), false);
+  assert.equal(isTrackDurationCompatible(30, 240, 15), true); // 30s preview skipped
+
+  const mismatchedAudio: Track = {
+    ...sampleTracks[1],
+    title: 'Blinding Lights',
+    artist: 'The Weeknd',
+    durationSeconds: 225,
+  };
+  assert.equal(scoreTrackMatch(mismatchedAudio, 'Blinding Lights', 'The Weeknd', 200), 0);
+
+  const mismatchedYt: Track = {
+    ...sampleTracks[1],
+    id: 'yt-long',
+    title: 'The Weeknd - Blinding Lights (Official Video)',
+    artist: 'TheWeekndVEVO',
+    youtubeId: 'longMv12345',
+    source: 'youtube',
+    durationSeconds: 260, // 60s off from 200s studio track
+  };
+  assert.equal(selectVerifiedYoutubeMatches([mismatchedYt], 'Blinding Lights', 'The Weeknd', 200), null);
+  assert.equal(
+    doesYoutubeTitleMatchTrack(
+      'The Weeknd - Blinding Lights (Official Video)',
+      'TheWeekndVEVO',
+      { ...sampleTracks[1], title: 'Blinding Lights', artist: 'The Weeknd', durationSeconds: 200 },
+      260
+    ),
+    false
+  );
+});
+
+test('pickBestLrclibMatch selects closest duration matching track and rejects wrong songs/editions', async () => {
+  const { pickBestLrclibMatch } = await import('./musicLogic');
+  const hits = [
+    {
+      trackName: 'Midnight City (Slowed + Reverb)',
+      artistName: 'M83',
+      duration: 243,
+      syncedLyrics: '[00:10.00] Wrong variant',
+    },
+    {
+      trackName: 'Midnight City',
+      artistName: 'Cover Band',
+      duration: 243,
+      syncedLyrics: '[00:10.00] Wrong artist',
+    },
+    {
+      trackName: 'Midnight City',
+      artistName: 'M83',
+      duration: 310,
+      syncedLyrics: '[00:40.00] Extended mix',
+    },
+    {
+      trackName: 'Midnight City',
+      artistName: 'M83',
+      duration: 244,
+      syncedLyrics: '[00:15.00] Correct studio sync',
+    },
+  ];
+
+  const picked = pickBestLrclibMatch(hits, 'Midnight City', 'M83', 243, 15);
+  assert.ok(picked);
+  assert.equal(picked?.duration, 244);
+  assert.equal(picked?.syncedLyrics, '[00:15.00] Correct studio sync');
+
+  const none = pickBestLrclibMatch([hits[0], hits[1], hits[2]], 'Midnight City', 'M83', 243, 15);
+  assert.equal(none, null);
+});
+
+test('findActiveLyricIndex highlights strictly on timestamp without premature 250ms jump', async () => {
+  const { findActiveLyricIndex, getLyricOffsetStorageKey } = await import('./musicLogic');
+  const lines = [
+    { time: 10.0, text: 'Line one' },
+    { time: 20.0, text: 'Line two' },
+  ];
+  assert.equal(findActiveLyricIndex(lines, 9.8), -1);
+  assert.equal(findActiveLyricIndex(lines, 9.99), -1);
+  assert.equal(findActiveLyricIndex(lines, 10.0), 0);
+  assert.equal(findActiveLyricIndex(lines, 19.85), 0);
+  assert.equal(findActiveLyricIndex(lines, 20.0), 1);
+
+  assert.notEqual(
+    getLyricOffsetStorageKey('t-1', 'audio', 'yt1'),
+    getLyricOffsetStorageKey('t-1', 'video', 'yt1')
+  );
+  assert.notEqual(
+    getLyricOffsetStorageKey('t-1', 'video', 'yt1'),
+    getLyricOffsetStorageKey('t-1', 'video', 'yt2')
+  );
+});
+
+test('pickBestLrclibMatch matches secondary co-artist on composer-first credits', async () => {
+  const { pickBestLrclibMatch } = await import('./musicLogic');
+  const hits = [
+    {
+      trackName: 'Tum Hi Ho',
+      artistName: 'Arijit Singh',
+      duration: 261,
+      syncedLyrics: '[00:18.50] Hum tere bin ab reh nahi sakte',
+    },
+  ];
+  const matched = pickBestLrclibMatch(hits, 'Tum Hi Ho', 'Mithoon, Arijit Singh', 262, 15);
+  assert.ok(matched);
+  assert.equal(matched?.artistName, 'Arijit Singh');
+});
+
+

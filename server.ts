@@ -17,11 +17,13 @@ import {
   formatDuration,
   isCleanOfficialArtistTrack,
   isExpiredSignedPreviewUrl,
+  isTrackDurationCompatible,
   mergeHypeLeaderboardEntries,
   normalizeLeaderboardKey,
   normalizeSearchQueryTypos,
   parseDurationSeconds,
   parseGeminiErrorMessage,
+  pickBestLrclibMatch,
   rankSearchResults,
   scoreTrackMatch,
   selectVerifiedYoutubeMatches,
@@ -469,7 +471,13 @@ async function searchYouTubeTracks(query: string, limit = 8): Promise<Track[]> {
 async function scrapeYouTubeVideoId(
   query: string,
   target?: { title?: string; artist?: string; durationSeconds?: number }
-): Promise<{ videoId: string; alternativeIds: string[]; title: string; verified: boolean } | null> {
+): Promise<{
+  videoId: string;
+  alternativeIds: string[];
+  title: string;
+  durationSeconds: number;
+  verified: boolean;
+} | null> {
   try {
     const cleanTargetTitle = (target?.title || '').trim();
     const cleanTargetArtist = (target?.artist || '').trim();
@@ -502,6 +510,7 @@ async function scrapeYouTubeVideoId(
       videoId: ids[0],
       alternativeIds: ids.slice(1, 5),
       title: ytTracks[0].title || query,
+      durationSeconds: ytTracks[0].durationSeconds || 0,
       verified: false,
     };
   } catch {
@@ -862,7 +871,7 @@ app.get('/api/music/full-audio', async (req, res) => {
       return res.status(404).json({ error: 'No full-length audio stream found' });
     }
 
-    const minScore = cleaned.artist ? 0.95 : 0.75;
+    const minScore = cleaned.artist ? 1.15 : 0.92;
     const scored = candidates
       .map((c) => ({
         track: c,
@@ -925,7 +934,9 @@ app.get('/api/music/search', async (req, res) => {
       scrapeYouTubeVideoId(query),
     ]);
 
-    const merged = deduplicateTracks(trackArrays.flat());
+    const rawTracks = trackArrays.flat();
+    let ytCandidatePool = rawTracks.filter((t) => t.source === 'youtube' && Boolean(t.youtubeId));
+    const merged = deduplicateTracks(rawTracks);
     let ranked = rankSearchResults(merged, query);
     let correctedQuery: string | null = null;
     let finalYtMatch = ytMatch;
@@ -946,22 +957,46 @@ app.get('/api/music/search', async (req, res) => {
           Promise.all(retryTasks),
           scrapeYouTubeVideoId(correctedQuery),
         ]);
-        const retryMerged = deduplicateTracks(retryArrays.flat());
+        const retryRaw = retryArrays.flat();
+        const retryMerged = deduplicateTracks(retryRaw);
         if (retryMerged.length > 0) {
+          ytCandidatePool = retryRaw.filter((t) => t.source === 'youtube' && Boolean(t.youtubeId));
           ranked = rankSearchResults(retryMerged, correctedQuery);
           finalYtMatch = retryYt || ytMatch;
         }
       }
     }
 
-    // Attach verified matching YouTube Video ID ONLY to tracks matching that video title
-    if (
-      finalYtMatch &&
-      ranked.length > 0 &&
-      !ranked[0].youtubeId &&
-      doesYoutubeTitleMatchTrack(finalYtMatch.title, '', ranked[0])
-    ) {
-      ranked[0] = { ...ranked[0], youtubeId: finalYtMatch.videoId };
+    // Attach verified matching YouTube Video ID ONLY when title, artist, and duration match
+    if (ranked.length > 0 && !ranked[0].youtubeId) {
+      const topTarget = ranked[0];
+      const topDur = topTarget.durationSeconds || parseDurationSeconds(topTarget.duration || '') || 0;
+      const verifiedFromPool = selectVerifiedYoutubeMatches(
+        ytCandidatePool,
+        topTarget.title,
+        topTarget.artist,
+        topDur,
+        2
+      );
+      if (verifiedFromPool) {
+        ranked[0] = {
+          ...topTarget,
+          youtubeId: verifiedFromPool.videoId,
+          youtubeTitle: verifiedFromPool.title,
+          youtubeDurationSeconds: verifiedFromPool.durationSeconds || undefined,
+        };
+      } else if (
+        finalYtMatch &&
+        finalYtMatch.verified &&
+        doesYoutubeTitleMatchTrack(finalYtMatch.title, '', topTarget, finalYtMatch.durationSeconds)
+      ) {
+        ranked[0] = {
+          ...topTarget,
+          youtubeId: finalYtMatch.videoId,
+          youtubeTitle: finalYtMatch.title,
+          youtubeDurationSeconds: finalYtMatch.durationSeconds || undefined,
+        };
+      }
     }
 
     const payload = { tracks: ranked, youtubeMatch: finalYtMatch, correctedQuery };
@@ -1814,16 +1849,11 @@ async function fetchJioSaavnLyrics(rawTrackId: string, artist: string, title: st
 }
 
 async function fetchYouTubeCaptionLyrics(
-  youtubeIdHint: string,
-  artist: string,
-  title: string
+  youtubeIdHint: string
 ): Promise<{ plain: string; synced: string }> {
   try {
-    let videoId = youtubeIdHint.trim();
-    if (!videoId) {
-      const ytHits = await searchYouTubeTracks(`${artist} ${title} lyrics`, 2);
-      videoId = ytHits[0]?.youtubeId || '';
-    }
+    // Only read timed captions from the exact video currently playing — never substitute a random lyric video
+    const videoId = youtubeIdHint.trim();
     if (!videoId) return { plain: '', synced: '' };
 
     const watchRes = await fetchWithTimeout(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`, 4500);
@@ -1935,58 +1965,137 @@ async function fetchWebGroundedLyrics(artist: string, title: string): Promise<st
   return '';
 }
 
-// Guaranteed Multi-Layer Lyrics Engine (LRCLIB + JioSaavn + Lyrics.ovh + Lyrist + YouTube Captions + Web Search Grounding)
+// Guaranteed Multi-Layer Duration- & Mode-Aware Lyrics Engine
 app.get('/api/music/lyrics', async (req, res) => {
   try {
     const rawArtist = String(req.query.artist || '').trim();
     const rawTitle = String(req.query.title || '').trim();
     const trackId = String(req.query.trackId || '').trim();
     const youtubeIdHint = String(req.query.youtubeId || '').trim();
+    const rawDuration = Number(req.query.duration || 0);
+    const targetDuration = Number.isFinite(rawDuration) && rawDuration > 0 ? Math.round(rawDuration) : 0;
+    const rawYtDuration = Number(req.query.youtubeDuration || 0);
+    const youtubeDuration = Number.isFinite(rawYtDuration) && rawYtDuration > 0 ? Math.round(rawYtDuration) : 0;
+    const mode: 'audio' | 'video' = String(req.query.mode || 'audio').toLowerCase() === 'video' ? 'video' : 'audio';
+
     if (!rawArtist || !rawTitle) {
-      return res.json({ lyrics: '', syncedLyrics: '' });
+      return res.json({
+        lyrics: '',
+        syncedLyrics: '',
+        lyricSource: 'none',
+        lyricDurationSeconds: 0,
+        durationMismatchSeconds: 0,
+      });
     }
+
     const cleaned = cleanLyricsQuery(rawTitle, rawArtist);
-    const cacheKey = `lyrics:v2:${cleaned.artist.toLowerCase()}::${cleaned.title.toLowerCase()}`;
-    const cached = getCachedApi<{ lyrics: string; syncedLyrics: string }>(cacheKey);
+    const coArtists = rawArtist
+      .split(/,|&|\bfeat\.?\b|\bft\.?\b/i)
+      .map((s) => s.replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').trim())
+      .filter((s) => s.length >= 2);
+    const lrclibArtists = Array.from(
+      new Set([cleaned.artist, ...coArtists].filter((a) => Boolean(a && a.trim())))
+    ).slice(0, 3);
+    const durBucket = targetDuration > 30 ? Math.round(targetDuration / 5) : 0;
+    const cacheKey = `lyrics:v4:${rawArtist.toLowerCase()}::${cleaned.title.toLowerCase()}::${mode}::${
+      mode === 'video' ? youtubeIdHint : ''
+    }::${durBucket}`;
+    const cached = getCachedApi<{
+      lyrics: string;
+      syncedLyrics: string;
+      lyricSource: string;
+      lyricDurationSeconds: number;
+      durationMismatchSeconds: number;
+    }>(cacheKey);
     if (cached) {
       return res.json(cached);
     }
 
     let plainLyrics = '';
     let syncedLyrics = '';
+    let lyricSource: 'lrclib' | 'youtube' | 'jiosaavn' | 'ovh' | 'lyrist' | 'web' | 'none' = 'none';
+    let lyricDurationSeconds = 0;
 
-    // Layer 1: LRCLIB synced Karaoke timestamps + plain lyrics
-    try {
-      const lrclibUrl = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(
-        cleaned.artist
-      )}&track_name=${encodeURIComponent(cleaned.title)}`;
-      const lrcRes = await fetchWithTimeout(lrclibUrl, 3800);
-      if (lrcRes.ok) {
-        const lrcData = await lrcRes.json();
-        syncedLyrics = typeof lrcData?.syncedLyrics === 'string' ? lrcData.syncedLyrics.trim() : '';
-        plainLyrics = typeof lrcData?.plainLyrics === 'string' ? lrcData.plainLyrics.trim() : '';
+    // In Video Mode, prefer exact captions from the playing YouTube video first so MV intros stay in sync
+    if (mode === 'video' && youtubeIdHint) {
+      const ytCap = await fetchYouTubeCaptionLyrics(youtubeIdHint);
+      if (ytCap.synced) {
+        syncedLyrics = ytCap.synced;
+        plainLyrics = ytCap.plain;
+        lyricSource = 'youtube';
+        lyricDurationSeconds = targetDuration || youtubeDuration;
+      } else if (ytCap.plain && !plainLyrics) {
+        plainLyrics = ytCap.plain;
       }
-      if (!syncedLyrics && !plainLyrics) {
-        const queries = [`${cleaned.title} ${cleaned.artist}`, cleaned.title];
-        for (const q of queries) {
-          const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`;
-          const searchRes = await fetchWithTimeout(searchUrl, 3800);
-          if (searchRes.ok) {
-            const hits = await searchRes.json();
-            if (Array.isArray(hits) && hits.length > 0) {
-              const best = hits.find((h: any) => h?.syncedLyrics) || hits[0];
-              syncedLyrics = typeof best?.syncedLyrics === 'string' ? best.syncedLyrics.trim() : '';
-              plainLyrics = typeof best?.plainLyrics === 'string' ? best.plainLyrics.trim() : '';
-              if (syncedLyrics || plainLyrics) break;
+    }
+
+    // Layer 1: LRCLIB synced Karaoke timestamps + plain lyrics (strictly duration- & co-artist-verified)
+    if (!syncedLyrics) {
+      try {
+        for (const artistCandidate of lrclibArtists) {
+          const getParams = new URLSearchParams({
+            artist_name: artistCandidate,
+            track_name: cleaned.title,
+          });
+          if (targetDuration > 30) {
+            getParams.set('duration', String(targetDuration));
+          }
+          const lrcRes = await fetchWithTimeout(`https://lrclib.net/api/get?${getParams.toString()}`, 3500);
+          if (lrcRes.ok) {
+            const lrcData = await lrcRes.json();
+            const verifiedDirect = pickBestLrclibMatch(
+              [lrcData],
+              cleaned.title,
+              rawArtist,
+              targetDuration,
+              15
+            );
+            if (verifiedDirect) {
+              syncedLyrics =
+                typeof verifiedDirect.syncedLyrics === 'string' ? verifiedDirect.syncedLyrics.trim() : '';
+              plainLyrics =
+                (typeof verifiedDirect.plainLyrics === 'string' ? verifiedDirect.plainLyrics.trim() : '') ||
+                plainLyrics;
+              lyricDurationSeconds = Math.round(Number(verifiedDirect.duration || 0));
+              if (syncedLyrics || plainLyrics) lyricSource = 'lrclib';
+              if (syncedLyrics) break;
             }
           }
         }
+        if (!syncedLyrics) {
+          const queries = Array.from(
+            new Set([
+              ...lrclibArtists.map((a) => `${cleaned.title} ${a}`.trim()),
+              cleaned.title,
+            ])
+          ).filter(Boolean);
+          for (const q of queries) {
+            const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`;
+            const searchRes = await fetchWithTimeout(searchUrl, 3800);
+            if (searchRes.ok) {
+              const hits = await searchRes.json();
+              const best = Array.isArray(hits)
+                ? pickBestLrclibMatch(hits, cleaned.title, rawArtist, targetDuration, 15)
+                : null;
+              if (best) {
+                syncedLyrics = typeof best.syncedLyrics === 'string' ? best.syncedLyrics.trim() : '';
+                plainLyrics =
+                  (typeof best.plainLyrics === 'string' ? best.plainLyrics.trim() : '') || plainLyrics;
+                lyricDurationSeconds = Math.round(Number(best.duration || 0));
+                if (syncedLyrics || plainLyrics) {
+                  lyricSource = 'lrclib';
+                  if (syncedLyrics) break;
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // continue waterfall
       }
-    } catch {
-      // continue waterfall
     }
 
-    // Layer 2 & 3: Parallel JioSaavn Lyrics (huge for Bangla/Hindi), lyrics.ovh, & Lyrist
+    // Layer 2 & 3: Parallel JioSaavn Lyrics (huge for Bangla/Hindi), lyrics.ovh, & Lyrist (plain text only)
     if (!plainLyrics && !syncedLyrics) {
       const [saavnLyr, ovhLyr, lyristLyr] = await Promise.all([
         fetchJioSaavnLyrics(trackId, cleaned.artist, cleaned.title),
@@ -2005,30 +2114,63 @@ app.get('/api/music/lyrics', async (req, res) => {
           .then((d) => (typeof d?.lyrics === 'string' ? d.lyrics.trim() : ''))
           .catch(() => ''),
       ]);
-      plainLyrics = saavnLyr || lyristLyr || ovhLyr || '';
+      if (saavnLyr) {
+        plainLyrics = saavnLyr;
+        lyricSource = 'jiosaavn';
+      } else if (lyristLyr) {
+        plainLyrics = lyristLyr;
+        lyricSource = 'lyrist';
+      } else if (ovhLyr) {
+        plainLyrics = ovhLyr;
+        lyricSource = 'ovh';
+      }
     }
 
-    // Layer 4: YouTube Video TimedText Captions (gives timestamped synced lyrics when available!)
-    if (!syncedLyrics) {
-      const ytCap = await fetchYouTubeCaptionLyrics(youtubeIdHint, cleaned.artist, cleaned.title);
-      if (ytCap.synced) syncedLyrics = ytCap.synced;
-      if (!plainLyrics && ytCap.plain) plainLyrics = ytCap.plain;
+    // Layer 4: Exact YouTube TimedText Captions in Audio Mode ONLY when the video duration matches the audio
+    if (
+      !syncedLyrics &&
+      mode === 'audio' &&
+      youtubeIdHint &&
+      youtubeDuration > 45 &&
+      isTrackDurationCompatible(targetDuration, youtubeDuration, 12)
+    ) {
+      const ytCap = await fetchYouTubeCaptionLyrics(youtubeIdHint);
+      if (ytCap.synced) {
+        syncedLyrics = ytCap.synced;
+        lyricSource = 'youtube';
+        lyricDurationSeconds = youtubeDuration;
+      }
+      if (!plainLyrics && ytCap.plain) {
+        plainLyrics = ytCap.plain;
+      }
     }
 
     // Layer 5: Gemini Web-Grounded Real Lyrics Lookup (covers rare regional/Bangla/indie releases)
     if (!plainLyrics && !syncedLyrics) {
-      plainLyrics = await fetchWebGroundedLyrics(cleaned.artist, cleaned.title);
+      const webText = await fetchWebGroundedLyrics(cleaned.artist, cleaned.title);
+      if (webText) {
+        plainLyrics = webText;
+        lyricSource = 'web';
+      }
     }
 
     const cleanPlain = (
       plainLyrics || syncedLyrics.replace(/\[\d{1,3}:\d{2}(?:\.\d{1,3})?\]/g, '')
     ).trim();
 
+    const durationMismatchSeconds =
+      syncedLyrics && targetDuration > 45 && lyricDurationSeconds > 45
+        ? Math.round(targetDuration - lyricDurationSeconds)
+        : 0;
+
     const result = {
       lyrics:
         cleanPlain ||
         `${cleaned.title} — ${cleaned.artist}\n\n(No published lyric sheet was available for this instrumental/live recording — enjoy the studio sound, equalizer, and ambient mixer.)`,
       syncedLyrics,
+      lyricSource,
+      lyricDurationSeconds,
+      durationMismatchSeconds,
     };
 
     if (cleanPlain || syncedLyrics) {
@@ -2036,7 +2178,13 @@ app.get('/api/music/lyrics', async (req, res) => {
     }
     res.json(result);
   } catch {
-    res.json({ lyrics: '', syncedLyrics: '' });
+    res.json({
+      lyrics: '',
+      syncedLyrics: '',
+      lyricSource: 'none',
+      lyricDurationSeconds: 0,
+      durationMismatchSeconds: 0,
+    });
   }
 });
 

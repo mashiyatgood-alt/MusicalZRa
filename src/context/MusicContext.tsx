@@ -29,6 +29,7 @@ import {
   createLocalAudioTrack,
   applyLiveSignalCountsToTracks,
   deduplicateTracks,
+  isTrackDurationCompatible,
   updateListeningEventDuration,
   type HypeActivityEvent,
   type HypeLeaderboardRowMeta,
@@ -188,7 +189,15 @@ interface MusicContextType {
   deletePlaylist: (playlistId: string) => void;
   addTrackToPlaylist: (playlistId: string, track: Track) => void;
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => void;
-  fetchLyricsForTrack: (track: Track) => Promise<string>;
+  fetchLyricsForTrack: (
+    track: Track,
+    options?: {
+      mode?: 'audio' | 'video';
+      youtubeId?: string | null;
+      durationSeconds?: number;
+      force?: boolean;
+    }
+  ) => Promise<string>;
 
   generateAIDJPlaylist: (prompt: string, mood?: string) => Promise<void>;
   isGeneratingAI: boolean;
@@ -1361,7 +1370,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           flushActiveListenSeconds(t);
         } catch {}
       }
-    }, 300);
+    }, 120);
 
     return () => clearInterval(timer);
   }, [uiLang]);
@@ -2358,6 +2367,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return {
           audioUrl: data.audioUrl,
           durationSeconds: data.durationSeconds || track.durationSeconds,
+          audioDurationSeconds: data.durationSeconds || track.audioDurationSeconds || track.durationSeconds,
           duration: data.duration || track.duration,
           isFullTrack: true,
         };
@@ -2388,28 +2398,41 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const resolveYoutubeCandidatesForTrack = async (
     track: Track
-  ): Promise<{ candidates: string[]; verifiedPrimary?: string }> => {
+  ): Promise<{
+    candidates: string[];
+    verifiedPrimary?: string;
+    verifiedTitle?: string;
+    verifiedDurationSeconds?: number;
+  }> => {
     const candidates: string[] = [];
     let verifiedPrimary: string | undefined;
+    let verifiedTitle: string | undefined;
+    let verifiedDurationSeconds: number | undefined;
     const authoritativeExisting = isAuthoritativeYoutubeTrack(track) ? track.youtubeId : undefined;
 
     if (authoritativeExisting && (track.source === 'youtube' || track.id.startsWith('studio-'))) {
       candidates.push(authoritativeExisting);
+      verifiedDurationSeconds = track.youtubeDurationSeconds || track.durationSeconds;
     }
 
     try {
+      const targetDur = track.audioDurationSeconds || track.durationSeconds || 0;
       const params = new URLSearchParams({
         title: track.title || '',
         artist: track.artist || '',
-        duration: String(track.durationSeconds || 0),
+        duration: String(targetDur),
         q: `${track.artist || ''} ${track.title || ''}`.trim(),
       });
       const res = await fetch(`/api/music/youtube?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
         const isVerified = data?.verified !== false;
-        if (isVerified && typeof data?.videoId === 'string' && data.videoId) {
+        const ytDur = Number(data?.durationSeconds || 0);
+        const compatibleWithAudio = isTrackDurationCompatible(targetDur, ytDur, 22);
+        if (isVerified && compatibleWithAudio && typeof data?.videoId === 'string' && data.videoId) {
           verifiedPrimary = data.videoId;
+          verifiedTitle = typeof data.title === 'string' ? data.title : undefined;
+          verifiedDurationSeconds = ytDur > 0 ? ytDur : verifiedDurationSeconds;
           if (!candidates.includes(data.videoId)) {
             candidates.push(data.videoId);
           }
@@ -2428,7 +2451,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       candidates.push(authoritativeExisting);
     }
 
-    return { candidates, verifiedPrimary };
+    return { candidates, verifiedPrimary, verifiedTitle, verifiedDurationSeconds };
   };
 
   const loadIntoHtml5Audio = (url: string, startSeconds = 0) => {
@@ -2662,7 +2685,11 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } else if (!isAuthoritativeYoutubeTrack(nextTrack)) {
         const ytResult = await resolveYoutubeCandidatesForTrack(nextTrack);
         if (ytResult.verifiedPrimary) {
-          mergeTrackMetadata(nextTrack.id, { youtubeId: ytResult.verifiedPrimary });
+          mergeTrackMetadata(nextTrack.id, {
+            youtubeId: ytResult.verifiedPrimary,
+            youtubeTitle: ytResult.verifiedTitle,
+            youtubeDurationSeconds: ytResult.verifiedDurationSeconds,
+          });
         }
       }
     }
@@ -2759,14 +2786,29 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (seq !== playRequestSeqRef.current) return;
       setIsResolvingStream(false);
       if (ytResult.candidates.length > 0) {
-        if (ytResult.verifiedPrimary && track.youtubeId !== ytResult.verifiedPrimary) {
-          mergeTrackMetadata(track.id, { youtubeId: ytResult.verifiedPrimary });
+        if (
+          ytResult.verifiedPrimary &&
+          isTrackDurationCompatible(
+            track.audioDurationSeconds || track.durationSeconds,
+            ytResult.verifiedDurationSeconds,
+            22
+          )
+        ) {
+          mergeTrackMetadata(track.id, {
+            youtubeId: ytResult.verifiedPrimary,
+            youtubeTitle: ytResult.verifiedTitle,
+            youtubeDurationSeconds: ytResult.verifiedDurationSeconds,
+          });
         }
         loadIntoYouTubeEngine(ytResult.candidates, startSeconds);
         return;
       }
+      setPlaybackMode('audio');
+      playbackModeRef.current = 'audio';
       setVideoBlockedNotice(
-        'No verified matching music video was found for this song — playing full audio instead.'
+        uiLang === 'bn'
+          ? 'এই গানের সাথে মিলছে এমন সঠিক ভিডিও পাওয়া যায়নি — সঠিক অডিও বাজানো হচ্ছে।'
+          : 'No verified matching music video was found for this song — playing full audio instead.'
       );
     }
 
@@ -2791,8 +2833,12 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (seq !== playRequestSeqRef.current) return;
     setIsResolvingStream(false);
     if (ytResult.candidates.length > 0) {
-      if (ytResult.verifiedPrimary && track.youtubeId !== ytResult.verifiedPrimary) {
-        mergeTrackMetadata(track.id, { youtubeId: ytResult.verifiedPrimary });
+      if (ytResult.verifiedPrimary) {
+        mergeTrackMetadata(track.id, {
+          youtubeId: ytResult.verifiedPrimary,
+          youtubeTitle: ytResult.verifiedTitle,
+          youtubeDurationSeconds: ytResult.verifiedDurationSeconds,
+        });
       }
       loadIntoYouTubeEngine(ytResult.candidates, startSeconds);
       return;
@@ -2813,9 +2859,11 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const switchToAudioMode = async () => {
     const seq = ++playRequestSeqRef.current;
     const target = currentTrackRef.current;
+    const ytCurrent = ytPlayerRef.current?.getCurrentTime?.() || currentTime || 0;
+    const ytDur = ytPlayerRef.current?.getDuration?.() || target?.youtubeDurationSeconds || 0;
     const resumeAt =
       engineModeRef.current === 'youtube'
-        ? Math.floor(ytPlayerRef.current?.getCurrentTime?.() || currentTime || 0)
+        ? Math.floor(ytCurrent)
         : Math.floor(audioRef.current?.currentTime || currentTime || 0);
 
     setPlaybackMode('audio');
@@ -2827,18 +2875,34 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     if (engineModeRef.current === 'youtube') {
       if (target.isFullTrack && target.audioUrl) {
+        const audioDur = target.audioDurationSeconds || target.durationSeconds || 0;
+        const canSeekDirectly = isTrackDurationCompatible(ytDur, audioDur, 15);
         stopLingeringYoutube();
-        loadIntoHtml5Audio(target.audioUrl, resumeAt);
+        loadIntoHtml5Audio(target.audioUrl, canSeekDirectly ? resumeAt : 0);
+        if (!canSeekDirectly) {
+          showToast(
+            uiLang === 'bn'
+              ? 'ভিডিও ও অডিও সংস্করণের দৈর্ঘ্য ভিন্ন হওয়ায় অডিও শুরু থেকে বাজানো হচ্ছে।'
+              : 'Audio and video durations differ — starting audio cleanly from the beginning.'
+          );
+        }
         return;
       }
       setIsResolvingStream(true);
       const fullPatch = await resolveFullAudioForTrack(target);
       if (seq !== playRequestSeqRef.current) return;
       setIsResolvingStream(false);
-      if (fullPatch?.audioUrl) {
+      if (fullPatch?.audioUrl && isTrackDurationCompatible(ytDur, fullPatch.durationSeconds, 22)) {
+        const canSeekDirectly = isTrackDurationCompatible(ytDur, fullPatch.durationSeconds, 15);
         stopLingeringYoutube();
         mergeTrackMetadata(target.id, fullPatch);
-        loadIntoHtml5Audio(fullPatch.audioUrl, resumeAt);
+        loadIntoHtml5Audio(fullPatch.audioUrl, canSeekDirectly ? resumeAt : 0);
+      } else {
+        showToast(
+          uiLang === 'bn'
+            ? 'এই ভিডিওর সাথে মিলছে এমন আলাদা অডিও পাওয়া যায়নি।'
+            : 'No verified matching studio audio was found for this video.'
+        );
       }
     }
   };
@@ -2847,18 +2911,22 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!user) return;
     const target = track || currentTrackRef.current;
     const isSameTrack = Boolean(target && currentTrackRef.current?.id === target.id);
-    const resumeAt = isSameTrack
-      ? Math.floor(audioRef.current?.currentTime || currentTime || 0)
-      : 0;
+    const audioCurrent = audioRef.current?.currentTime || currentTime || 0;
+    const audioDur = target?.audioDurationSeconds || audioRef.current?.duration || target?.durationSeconds || 0;
+    const resumeAt = isSameTrack ? Math.floor(audioCurrent) : 0;
 
-    setPlaybackMode('video');
-    playbackModeRef.current = 'video';
-    setVideoBlockedNotice(null);
     setIsCinemaOpen(true);
 
-    if (!target) return;
+    if (!target) {
+      setPlaybackMode('video');
+      playbackModeRef.current = 'video';
+      return;
+    }
 
     if (!isSameTrack) {
+      setPlaybackMode('video');
+      playbackModeRef.current = 'video';
+      setVideoBlockedNotice(null);
       await playTrack(target);
       return;
     }
@@ -2870,13 +2938,42 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (seq !== playRequestSeqRef.current) return;
       setIsResolvingStream(false);
       if (ytResult.candidates.length > 0) {
-        if (ytResult.verifiedPrimary && target.youtubeId !== ytResult.verifiedPrimary) {
-          mergeTrackMetadata(target.id, { youtubeId: ytResult.verifiedPrimary });
+        const canSeekDirectly = isTrackDurationCompatible(
+          audioDur,
+          ytResult.verifiedDurationSeconds,
+          15
+        );
+        setPlaybackMode('video');
+        playbackModeRef.current = 'video';
+        setVideoBlockedNotice(null);
+        if (ytResult.verifiedPrimary) {
+          mergeTrackMetadata(target.id, {
+            youtubeId: ytResult.verifiedPrimary,
+            youtubeTitle: ytResult.verifiedTitle,
+            youtubeDurationSeconds: ytResult.verifiedDurationSeconds,
+          });
         }
-        loadIntoYouTubeEngine(ytResult.candidates, resumeAt);
+        loadIntoYouTubeEngine(ytResult.candidates, canSeekDirectly ? resumeAt : 0);
+        if (!canSeekDirectly) {
+          showToast(
+            uiLang === 'bn'
+              ? 'ভিডিও ও অডিও সংস্করণের দৈর্ঘ্য ভিন্ন হওয়ায় ভিডিও শুরু থেকে চালানো হচ্ছে।'
+              : 'Video and audio lengths differ — starting video cleanly from the beginning.'
+          );
+        }
       } else {
-        setVideoBlockedNotice('No verified matching music video was found for this recording.');
+        setPlaybackMode('audio');
+        playbackModeRef.current = 'audio';
+        setVideoBlockedNotice(
+          uiLang === 'bn'
+            ? 'এই গানের সাথে শতভাগ মিলছে এমন ভিডিও পাওয়া যায়নি — তাই সঠিক অডিও-ই চালু রাখা হয়েছে।'
+            : 'No verified matching music video was found for this exact recording — keeping audio playback active.'
+        );
       }
+    } else {
+      setPlaybackMode('video');
+      playbackModeRef.current = 'video';
+      setVideoBlockedNotice(null);
     }
   };
 
@@ -3742,31 +3839,78 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const fetchLyricsForTrack = async (track: Track): Promise<string> => {
-    if (track.lyrics && track.syncedLyrics) return track.lyrics;
+  const fetchLyricsForTrack = async (
+    track: Track,
+    options?: {
+      mode?: 'audio' | 'video';
+      youtubeId?: string | null;
+      durationSeconds?: number;
+      force?: boolean;
+    }
+  ): Promise<string> => {
+    const resolvedMode: 'audio' | 'video' = options?.mode || playbackModeRef.current;
+    const resolvedYoutubeId =
+      options?.youtubeId !== undefined
+        ? options.youtubeId || ''
+        : resolvedMode === 'video'
+        ? activeYoutubeId || track.youtubeId || ''
+        : track.youtubeId || '';
+    const resolvedDuration = Math.round(
+      options?.durationSeconds ||
+        (resolvedMode === 'video'
+          ? track.youtubeDurationSeconds || duration || track.durationSeconds
+          : track.audioDurationSeconds || duration || track.durationSeconds) ||
+        0
+    );
+    const ytDuration = Math.round(track.youtubeDurationSeconds || 0);
+
+    const hasFreshSyncedForMode =
+      !options?.force &&
+      Boolean(track.lyrics && track.syncedLyrics) &&
+      track.lyricMode === resolvedMode &&
+      (resolvedDuration <= 45 ||
+        !track.lyricDurationSeconds ||
+        Math.abs(resolvedDuration - track.lyricDurationSeconds) <= 8);
+
+    if (hasFreshSyncedForMode) return track.lyrics;
+
     try {
-      const res = await fetch(
-        `/api/music/lyrics?artist=${encodeURIComponent(track.artist)}&title=${encodeURIComponent(track.title)}&trackId=${encodeURIComponent(track.id)}&youtubeId=${encodeURIComponent(track.youtubeId || '')}`
-      );
+      const params = new URLSearchParams({
+        artist: track.artist,
+        title: track.title,
+        trackId: track.id,
+        youtubeId: resolvedYoutubeId,
+        mode: resolvedMode,
+      });
+      if (resolvedDuration > 0) params.set('duration', String(resolvedDuration));
+      if (ytDuration > 0) params.set('youtubeDuration', String(ytDuration));
+
+      const res = await fetch(`/api/music/lyrics?${params.toString()}`);
       const data = await res.json();
       const text = typeof data.lyrics === 'string' ? data.lyrics : '';
       const synced = typeof data.syncedLyrics === 'string' ? data.syncedLyrics : '';
+      const lyricSource = typeof data.lyricSource === 'string' ? (data.lyricSource as Track['lyricSource']) : undefined;
+      const lyricDurationSeconds =
+        typeof data.lyricDurationSeconds === 'number' ? data.lyricDurationSeconds : undefined;
+      const lyricDurationMismatchSeconds =
+        typeof data.durationMismatchSeconds === 'number' ? data.durationMismatchSeconds : undefined;
+
       if (text || synced) {
         const finalText = text || track.lyrics || '';
-        setTracks((prev) =>
-          prev.map((t) =>
-            t.id === track.id ? { ...t, lyrics: finalText, syncedLyrics: synced || t.syncedLyrics } : t
-          )
-        );
-        if (currentTrackRef.current?.id === track.id) {
-          setCurrentTrack((prev) =>
-            prev ? { ...prev, lyrics: finalText, syncedLyrics: synced || prev.syncedLyrics } : null
-          );
+        const patch: Partial<Track> = {
+          lyrics: finalText,
+          syncedLyrics: synced,
+          lyricSource,
+          lyricDurationSeconds,
+          lyricMode: resolvedMode,
+          lyricDurationMismatchSeconds,
+        };
+        setTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, ...patch } : t)));
+        if (currentTrackRef.current?.id === track.id && playbackModeRef.current === resolvedMode) {
+          setCurrentTrack((prev) => (prev ? { ...prev, ...patch } : null));
         }
         if (selectedTrackDetail?.id === track.id) {
-          setSelectedTrackDetail((prev) =>
-            prev ? { ...prev, lyrics: finalText, syncedLyrics: synced || prev.syncedLyrics } : null
-          );
+          setSelectedTrackDetail((prev) => (prev ? { ...prev, ...patch } : null));
         }
         return finalText;
       }
